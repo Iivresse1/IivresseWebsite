@@ -1,0 +1,3 @@
+{
+  "python.defaultInterpreterPath": "${workspaceFolder}/src/introduceAI/.venv/Scripts/python.exe"
+}

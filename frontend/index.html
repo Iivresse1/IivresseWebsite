@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f221b">
+  <meta name="description" content="livresse | Websites — projects, experiments, and notes on making things for the web.">
+  <title>livresse | Websites</title>
+  <link rel="icon" href="assets/wing.svg?v=solid" type="image/svg+xml" sizes="any">
+  <link rel="stylesheet" href="css/style.css?v=4">
+  <script src="assets/helper/geometry-data.js" defer></script>
+  <script src="assets/helper/src/math.js" defer></script>
+  <script src="assets/helper/src/tables.js" defer></script>
+  <script src="assets/helper/src/pose.js" defer></script>
+  <script src="assets/helper/src/tricks.js" defer></script>
+  <script src="assets/helper/src/fx.js" defer></script>
+  <script src="assets/helper/src/eyes.js" defer></script>
+  <script src="assets/helper/src/character.js" defer></script>
+  <script src="assets/helper/pixel-body.js" defer></script>
+  <script src="js/api.js?v=2" defer></script>
+  <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
+  <script src="js/swipe-row.js" defer></script>
+  <script src="js/app.js?v=2" defer></script>
+  <script src="js/todos.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <button class="brand" type="button" data-project-open aria-controls="project-panel" aria-expanded="false" aria-label="Open project index">
+        <span class="brand-mark wing-mark" aria-hidden="true"></span>
+        <span>livresse</span>
+      </button>
+
+      <div class="site-nav-shell" data-nav-shell>
+        <div class="site-nav-viewport" data-nav-scroll>
+          <nav class="site-nav" aria-label="Primary navigation">
+            <a href="#home" data-view="home" aria-current="page">Home</a>
+            <a href="#assistant" data-view="assistant">ASSIATANT</a>
+            <a href="#plan" data-view="plan">PLAN</a>
+            <a href="#leisure" data-view="leisure">GAME</a>
+          </nav>
+        </div>
+      </div>
+
+      <div class="header-actions" aria-label="Account">
+        <a class="account-link" href="#sign-in">Sign in</a>
+        <a class="account-link account-link-primary" href="#sign-up">Sign up</a>
+        <button class="account-link" type="button" data-auth-logout hidden>Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+
+    <main class="page-content" id="content">
+      <div class="panel home-panel" id="home">
+        <section class="hero" aria-labelledby="home-title">
+          <h1 id="home-title">livresse</h1>
+          <p class="hero-subtitle">Websites</p>
+        </section>
+
+        <section class="introduction" aria-labelledby="intro-title">
+          <div class="section-heading">
+            <h2 id="intro-title">Introduction</h2>
+          </div>
+          <div class="reading-body" lang="zh-CN">
+            <p>这里是 Iivresse 的个人网站。你可以向助手咨询日常生活中的问题，也可以通过它了解本站的信息。计划页可以用来安排每天的待办，有空也可以到游戏区看看。</p>
+            <p><strong>助手</strong>可以根据站内资料和已有的知识库内容，回答关于这个网站和我的个人项目的问题。你可以输入文字、上传图片，也可以在支持语音识别的浏览器中口述问题。登录后可搜索已有会话并继续提问。</p>
+            <p><strong>计划</strong>集中展示今天的待办。登录后可以新增事项，设置开始时间、结束时间和截止日期，完成后直接勾选。左滑待办可编辑或删除。</p>
+            <p><strong>游戏</strong>是网站的休闲区，计划用来发布可以直接在浏览器里玩的小游戏，目前还在筹备中。</p>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel reading-panel reading-layout" id="skills" aria-labelledby="skills-title" hidden>
+        <h1 id="skills-title">Skills</h1>
+        <div class="reading-body">
+          <p class="copy">A space for tools, techniques, and things I’m learning.</p>
+        </div>
+      </section>
+
+      <section class="panel reading-panel reading-layout" id="experiences" aria-labelledby="experiences-title" hidden>
+        <h1 id="experiences-title">Experiences</h1>
+        <div class="reading-body">
+          <p class="copy">A space for collaborations and past work.</p>
+        </div>
+      </section>
+
+      <section class="panel assistant-panel" id="assistant" aria-label="助手" lang="zh-CN" hidden>
+        <aside class="assistant-sidebar" aria-label="会话">
+          <label class="assistant-search">
+            <input type="search" data-chat-search placeholder="搜索会话" aria-label="搜索会话" aria-controls="assistant-threads">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="4.75"/><path d="m12 12 4 4"/></svg>
+          </label>
+          <div class="assistant-thread-header">
+            <h2 class="assistant-section-label">会话</h2>
+            <button type="button" class="assistant-new" data-chat-new>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-4"></path><path d="m8 12 .5-2.5 6-6a1.4 1.4 0 0 1 2 2l-6 6z"></path></svg>
+              新建会话
+            </button>
+            <button type="button" class="assistant-archive" data-chat-archive aria-pressed="false" aria-controls="assistant-threads">已归档</button>
+          </div>
+          <nav class="assistant-threads" id="assistant-threads" data-chat-threads aria-label="会话列表"></nav>
+          <p class="assistant-search-empty" data-chat-search-empty role="status" hidden>没有匹配的会话</p>
+          <button class="assistant-settings-trigger" type="button" data-assistant-settings aria-haspopup="dialog" aria-controls="assistant-settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+            设置
+          </button>
+        </aside>
+        <div class="assistant-conversation">
+          <div class="assistant-empty" data-chat-empty>
+            <p>有什么想了解的？</p>
+          </div>
+          <div class="assistant-messages" data-chat-messages role="log" aria-live="off" aria-label="聊天记录" hidden></div>
+          <form class="workspace-composer" data-chat-form>
+            <div class="composer-attachment" data-chat-attachment hidden>
+              <img alt="" data-chat-image-preview>
+              <span data-chat-image-name></span>
+              <button type="button" class="composer-tool" data-chat-image-remove aria-label="移除图片"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8"/></svg></button>
+            </div>
+            <textarea aria-label="输入消息" placeholder="有什么想说的吗" rows="1" maxlength="4000"></textarea>
+            <div class="composer-toolbar">
+              <input type="file" data-chat-image accept="image/png,image/jpeg,image/webp" hidden>
+              <button type="button" class="composer-tool" data-chat-image-add aria-label="上传图片" title="上传图片">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11m-5.5-5.5h11"/></svg>
+              </button>
+              <p class="workspace-status" data-chat-status role="status"></p>
+              <button type="button" class="composer-tool composer-remote" aria-label="远程（待接入）" title="远程（待接入）" aria-disabled="true">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="1.5"/><path d="m7 16 3-3 3 3z"/></svg>
+              </button>
+              <button type="button" class="composer-tool" data-chat-voice aria-label="语音输入" aria-pressed="false" title="语音输入" disabled>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="8" y="3" width="4" height="8" rx="2"/><path d="M5.5 9.5a4.5 4.5 0 0 0 9 0M10 14v3m-2 0h4"/></svg>
+              </button>
+              <button class="composer-send" type="submit" aria-label="发送消息" disabled>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"></path></svg>
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="panel plan-panel" id="plan" aria-labelledby="plan-title" lang="zh-CN" hidden>
+        <header class="plan-header">
+          <h1 id="plan-title">计划</h1>
+          <p class="plan-date" data-todo-date></p>
+        </header>
+        <button type="button" class="workspace-button workspace-primary" data-todo-login hidden>登录查看待办</button>
+        <div data-todo-content hidden>
+          <form class="plan-form" data-todo-form>
+            <div class="plan-form-main">
+              <label class="visually-hidden" for="todo-title">待办事项</label>
+              <input id="todo-title" name="title" maxlength="400" placeholder="记一件要做的事" autocomplete="off" required>
+              <button type="button" class="workspace-button" data-todo-cancel hidden>取消</button>
+              <button type="submit" class="composer-send plan-submit" aria-label="添加待办">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"></path></svg>
+              </button>
+            </div>
+            <details class="plan-times" data-todo-times>
+              <summary>时间安排</summary>
+              <div class="plan-time-fields">
+                <label>日期 <input name="date" type="date"></label>
+                <label>开始 <input name="start" type="datetime-local"></label>
+                <label>结束 <input name="end" type="datetime-local"></label>
+                <label>截止 <input name="deadline" type="datetime-local"></label>
+              </div>
+            </details>
+          </form>
+          <p class="workspace-status" data-todo-status role="status"></p>
+          <div class="plan-groups" data-todo-lists></div>
+        </div>
+      </section>
+
+      <section class="panel reading-panel reading-layout" id="leisure" aria-labelledby="leisure-title" hidden>
+        <h1 id="leisure-title" lang="zh-CN">休闲</h1>
+      </section>
+
+      <section class="panel reading-panel reading-layout" id="ui-collect-skills" aria-labelledby="ui-collect-skills-title" hidden>
+        <p class="eyebrow">Skills collection / UI / Collect</p>
+        <h1 id="ui-collect-skills-title">UI Collect Skills</h1>
+      </section>
+    </main>
+  </div>
+  <dialog class="project-panel" id="project-panel" aria-labelledby="stuff-title">
+    <aside class="stuff">
+      <nav aria-labelledby="stuff-title">
+        <div class="stuff-heading">
+          <h2 class="stuff-title" id="stuff-title">Project</h2>
+        </div>
+        <ul class="stuff-list">
+          <li>
+            <a class="project-link" href="https://github.com/Iivresse1/MeoClaw" target="_blank" rel="noopener noreferrer" aria-label="Meo Agent GitHub repository (opens in a new tab)">
+              <span>Meo Agent</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+            </a>
+          </li>
+        </ul>
+      </nav>
+    </aside>
+  </dialog>
+
+  <dialog class="auth-dialog assistant-settings-dialog" id="assistant-settings" aria-labelledby="assistant-settings-title" lang="zh-CN">
+    <section class="auth-main">
+      <button class="auth-close" type="button" data-settings-close aria-label="关闭助手设置">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+      </button>
+      <h2 id="assistant-settings-title">助手设置</h2>
+      <p class="settings-status" data-settings-status role="status"></p>
+      <form class="auth-form" data-settings-form hidden>
+        <fieldset>
+          <legend>模型配置</legend>
+          <label class="settings-toggle">
+            <input type="checkbox" name="custom_model"> 使用自定义 OpenAI 兼容模型
+          </label>
+          <p class="settings-hint" data-settings-model-default></p>
+          <div class="settings-fields" data-settings-model-fields hidden>
+            <label class="auth-field">模型名称
+              <input type="text" name="model" maxlength="200" autocomplete="off">
+            </label>
+            <label class="auth-field">接口地址
+              <input type="url" name="base_url" maxlength="500" placeholder="https://api.openai.com/v1" autocomplete="off">
+            </label>
+            <label class="auth-field">模型 API Key
+              <input type="password" name="api_key" maxlength="4096" autocomplete="new-password">
+            </label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>联网搜索</legend>
+          <label class="auth-field">Tavily API Key（可选）
+            <input type="password" name="tavily_key" maxlength="4096" autocomplete="new-password" aria-describedby="settings-search-hint">
+          </label>
+          <p class="settings-hint" id="settings-search-hint"></p>
+          <label class="settings-toggle" data-settings-clear-search hidden>
+            <input type="checkbox" name="clear_tavily"> 清除已保存的 Tavily 密钥
+          </label>
+        </fieldset>
+        <button class="auth-submit settings-save" type="submit">保存设置</button>
+      </form>
+    </section>
+  </dialog>
+
+  <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title">
+      <section class="auth-main">
+        <button class="auth-close" type="button" data-auth-close aria-label="Close account dialog">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"></path></svg>
+        </button>
+
+        <h2 class="auth-title" id="auth-title">Welcome back</h2>
+        <p class="auth-summary" data-auth-summary>Load your profile.</p>
+
+        <form class="auth-form" id="auth-panel" data-auth-form novalidate>
+          <div class="auth-field">
+            <label for="auth-name">Username</label>
+            <input id="auth-name" name="name" type="text" autocomplete="username" placeholder="Your username" minlength="3" maxlength="32" required aria-describedby="auth-name-error">
+            <p class="auth-field-error" id="auth-name-error" data-auth-error-for="name" hidden></p>
+          </div>
+
+          <div class="auth-field" data-auth-email-field hidden>
+            <label for="auth-email">Email</label>
+            <input id="auth-email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" aria-describedby="auth-email-error">
+            <p class="auth-field-error" id="auth-email-error" data-auth-error-for="email" hidden></p>
+          </div>
+
+          <div class="auth-field" data-auth-code-field hidden>
+            <label for="auth-code">Verification code</label>
+            <div class="auth-code-row">
+              <input id="auth-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-describedby="auth-code-error">
+              <button class="auth-code-button" type="button" data-auth-send-code>Send verification code</button>
+            </div>
+            <p class="auth-field-error" id="auth-code-error" data-auth-error-for="code" hidden></p>
+          </div>
+
+          <div class="auth-field">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="Your password" aria-describedby="auth-password-error">
+            <p class="auth-field-error" id="auth-password-error" data-auth-error-for="password" hidden></p>
+          </div>
+
+          <div class="auth-field" data-auth-confirm-field hidden>
+            <label for="auth-confirm-password">Confirm password</label>
+            <input id="auth-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" placeholder="Repeat your password" aria-describedby="auth-confirm-error">
+            <p class="auth-field-error" id="auth-confirm-error" data-auth-error-for="confirmPassword" hidden></p>
+          </div>
+
+          <p class="auth-status" data-auth-status aria-live="polite" hidden></p>
+
+          <button class="auth-submit" type="submit" data-auth-submit>
+            <span data-auth-submit-label>LOGIN</span>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13M11 5l5 5-5 5"></path></svg>
+          </button>
+        </form>
+
+        <p class="auth-switch" data-auth-switch>New here? <button type="button" data-auth-switch-mode="sign-up">Create an account</button></p>
+      </section>
+  </dialog>
+  <div class="helper-widget" data-helper-widget hidden>
+    <button class="helper-orb" type="button" data-helper-toggle aria-controls="helper-composer helper-chat" aria-expanded="false" aria-label="打开助手聊天">
+      <svg class="helper-orb-character" data-helper-character role="img" aria-label="像素小助手"></svg>
+    </button>
+
+    <form class="helper-composer" id="helper-composer" data-helper-form hidden>
+      <label class="visually-hidden" for="helper-input">输入消息</label>
+      <textarea id="helper-input" data-helper-input rows="1" maxlength="4000" placeholder="输入消息…" required></textarea>
+      <button type="submit" aria-label="发送消息" disabled>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"></path></svg>
+      </button>
+    </form>
+    <section class="helper-messages" id="helper-chat" data-helper-messages role="log" aria-label="助手聊天记录" tabindex="0" hidden></section>
+  </div>
+</body>
+</html>
+
+
