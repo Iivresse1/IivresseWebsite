@@ -1,7 +1,6 @@
-# IivresseWebsite
+# livresseWebsite
 
-
-这里是 Iivresse 的个人网站。你可以向助手咨询日常问题，也可以让它根据站内资料和知识库介绍这个网站与我的个人项目。计划页用来管理每天的待办，游戏区仍在筹备中。
+这里是 livresse 的个人网站。你可以向助手咨询日常问题，也可以让它根据站内资料和知识库介绍这个网站与我的个人项目。计划页用来管理每天的待办，游戏区在 Leisure 中提供五子棋和 2048，五子棋支持本地对弈和房间联机。
 
 ## 本地启动
 
@@ -61,6 +60,7 @@ uv run --locked uvicorn service.demo:app --host 127.0.0.1 --port 8000 --workers 
 2. **向助手提问**。登录后进入顶部的 `ASSIATANT`，输入问题后按 `Enter` 发送，按 `Shift+Enter` 换行。可以上传图片，在支持语音识别的浏览器中也可以语音输入。图片能否被读取取决于所用模型。回复流式显示并支持 Markdown。
 3. **管理会话与模型**。在助手侧栏新建或搜索会话，左滑会话可归档或删除。在「已归档」中可以恢复会话。打开助手页的「设置」可配置当前账号的 OpenAI 兼容模型和可选的 Tavily 密钥。
 4. **管理今日待办**。进入 `PLAN`，输入事项，可设置开始时间、结束时间和截止日期。勾选完成状态，左滑待办可编辑或删除。
+5. **游玩游戏**。进入 `GAME` 后默认打开五子棋，底部游戏导航可切换到 2048。五子棋默认本地对弈；使用房间联机前需要启动 Node.js 房间服务，本地联机默认连接 `127.0.0.1:4173/ws`，生产环境通过 `/games-ws/` 反向代理连接。
 
 ## 知识库与数据
 
@@ -73,6 +73,7 @@ uv run --locked uvicorn service.demo:app --host 127.0.0.1 --port 8000 --workers 
 ```text
 .
 ├── frontend/                    页面、样式、交互脚本和静态资源
+│   └── games/                   Leisure 游戏页与五子棋房间服务
 └── introduceAI/src/introduceAI/  Python 后端
     ├── service/                 FastAPI 入口、账号、助手设置和待办接口
     ├── agent/                   LangGraph 工作流、模型、检索和记忆
@@ -80,10 +81,10 @@ uv run --locked uvicorn service.demo:app --host 127.0.0.1 --port 8000 --workers 
     ├── pyproject.toml
     └── uv.lock
 ```
+
 ## 参考与致谢
 
 - 网站悬浮球的设计借鉴了 [blessonism/grok-icon-study](https://github.com/blessonism/grok-icon-study)。
 - 助手的免费模型池参考了免费模型目录的动态获取与可用性检测思路，见 [Ebony-Vinyl/dsh-our-free-model](https://github.com/Ebony-Vinyl/dsh-our-free-model)。
 
-
-
+感谢两个项目的作者和贡献者分享他们的设计与实现。

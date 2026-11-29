@@ -1,0 +1,16 @@
+[Unit]
+Description=IntroduceAI website and API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=introduceai
+Group=introduceai
+WorkingDirectory=/opt/introduceai/introduceAI/src/introduceAI
+ExecStart=/opt/introduceai/introduceAI/src/introduceAI/.venv/bin/python -m uvicorn service.demo:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN" data-leisure-game="2048">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f221b">
+  <meta name="description" content="livresse Leisure — 五子棋与 2048。">
+  <title>Leisure / livresse</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f221b'/%3E%3Cpath d='M14 23h10a6 6 0 0 1 0 12H14v16M32 51V31a8 8 0 0 1 16 0v20M33 39h14' fill='none' stroke='%23f5d078' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=leisure1">
+  <script src="js/2048-core.js?v=leisure2" defer></script>
+  <script src="js/gomoku-core.js?v=leisure2" defer></script>
+  <script src="js/storage.js?v=leisure2" defer></script>
+  <script src="js/network.js?v=leisure2" defer></script>
+  <script src="js/dialog.js?v=leisure2" defer></script>
+  <script src="js/game2048.js?v=leisure2" defer></script>
+  <script src="js/gomoku.js?v=leisure2" defer></script>
+  <script src="js/app.js?v=leisure2" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#game-stage">跳到游戏</a>
+
+
+  <main id="game-stage" class="game-stage" tabindex="-1">
+    <section class="game-view" id="gomoku-view" data-view="gomoku" aria-labelledby="gomoku-title" hidden>
+        <h1 class="visually-hidden" id="gomoku-title">五子棋</h1>
+
+      <div class="game-layout gomoku-layout">
+        <section class="play-surface" aria-label="五子棋棋盘">
+          <div class="surface-bar">
+            <div class="mode-switch" role="group" aria-label="对局模式">
+              <button class="mode-button is-active" type="button" data-gomoku-mode="local">本地对弈</button>
+              <button class="mode-button" type="button" data-gomoku-mode="online">房间联机</button>
+            </div>
+            <p class="surface-meta" data-board-meta>BLACK TO MOVE · 0 / 225</p>
+          </div>
+
+          <div class="gomoku-board-shell" data-board-shell>
+            <canvas id="gomoku-board" width="900" height="900" role="grid" tabindex="0" aria-rowcount="15" aria-colcount="15" aria-label="15 乘 15 五子棋棋盘，黑棋先行。方向键移动，回车落子。"></canvas>
+          </div>
+
+          <div class="board-controls">
+            <button class="text-action" type="button" data-gomoku-undo disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 6 3 10l5 4M4 10h7a5 5 0 0 1 5 5"></path></svg>
+              <span data-gomoku-undo-label>撤销一步</span>
+            </button>
+            <button class="text-action" type="button" data-gomoku-reset>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7a6 6 0 1 0 0 6M12 3l4 4-4 4"></path></svg>
+              重新开局
+            </button>
+          </div>
+        </section>
+
+        <aside class="game-panel" aria-label="对局信息">
+          <div class="panel-heading">
+            <p class="panel-title">对局状态</p>
+            <span class="status-light" data-status-light></span>
+          </div>
+          <div class="turn-display" data-turn-display>
+            <span class="stone stone-black" aria-hidden="true"></span>
+            <div>
+              <small>当前回合</small>
+              <strong data-turn-label>黑棋落子</strong>
+            </div>
+          </div>
+
+          <div class="player-stack">
+            <article class="player-row is-current" data-player-row="1">
+              <span class="player-token black">01</span>
+              <div><strong data-player-name="1">黑棋</strong><small data-player-detail="1">本地 · 黑棋</small></div>
+              <span class="player-state" data-player-state="1">思考中</span>
+            </article>
+            <article class="player-row" data-player-row="2">
+              <span class="player-token white">02</span>
+              <div><strong data-player-name="2">白棋</strong><small data-player-detail="2">本地 · 白棋</small></div>
+              <span class="player-state" data-player-state="2">等待</span>
+            </article>
+          </div>
+
+          <section class="room-panel" data-online-panel hidden aria-labelledby="room-title">
+            <div class="panel-heading">
+              <p class="panel-title" id="room-title">房间联机</p>
+              <button class="icon-button" type="button" data-copy-room title="复制房间链接" hidden aria-label="复制房间链接">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 7h8v9H7zM5 13H4V4h7v1"></path></svg>
+              </button>
+            </div>
+            <div class="room-setup" data-room-setup>
+              <label class="compact-field" for="player-name">你的称呼
+                <input id="player-name" data-player-name-input type="text" maxlength="20" autocomplete="nickname" placeholder="例如：阿凛">
+              </label>
+              <form class="room-actions" data-create-room>
+                <button class="primary-button" type="submit">创建房间</button>
+              </form>
+              <div class="room-divider"><span>或输入房间码</span></div>
+              <form class="join-room" data-join-room>
+                <label class="visually-hidden" for="room-code">房间码</label>
+                <input id="room-code" data-room-code type="text" maxlength="6" inputmode="text" autocomplete="off" placeholder="ABC123" aria-describedby="room-help">
+                <button class="secondary-button" type="submit">加入</button>
+              </form>
+              <p class="room-help" id="room-help" data-room-help>房间码由 6 位字母和数字组成。</p>
+            </div>
+            <div class="room-active" data-room-active hidden>
+              <div class="room-code-display"><small>房间码</small><strong data-active-code>------</strong></div>
+              <p class="room-role" data-room-role></p>
+              <button class="text-action danger" type="button" data-leave-room>离开房间</button>
+            </div>
+          </section>
+
+          <div class="game-message" data-game-message role="status" aria-live="polite"></div>
+
+          <details class="rules">
+            <summary>怎么玩</summary>
+            <p>黑白双方交替落子，横、竖或斜线先连成五枚同色棋子即获胜。联机时轮流落子，只能撤回自己刚落下的棋子。</p>
+          </details>
+        </aside>
+      </div>
+    </section>
+
+    <section class="game-view" id="2048-view" data-view="2048" aria-labelledby="game2048-title">
+        <h1 class="visually-hidden" id="game2048-title">2048</h1>
+      <div class="game-layout number-layout">
+        <section class="play-surface number-surface" aria-label="2048 游戏">
+          <div class="surface-bar">
+            <div class="score-cluster">
+              <div><small>SCORE</small><strong data-score>0</strong></div>
+              <div><small>BEST</small><strong data-best>0</strong></div>
+            </div>
+          </div>
+          <div class="number-board-wrap">
+            <div class="number-board" id="number-board" role="grid" aria-label="2048 四乘四棋盘" data-number-board></div>
+            <div class="number-overlay" data-number-overlay hidden>
+              <p data-number-overlay-title>2048</p>
+              <span data-number-overlay-copy>达成目标</span>
+              <button class="primary-button" type="button" data-number-overlay-action>继续游戏</button>
+            </div>
+          </div>
+          <div class="board-controls number-controls">
+            <button class="text-action" type="button" data-number-undo disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 6 3 10l5 4M4 10h7a5 5 0 0 1 5 5"></path></svg>
+              撤销
+            </button>
+            <button class="text-action" type="button" data-number-reset>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7a6 6 0 1 0 0 6M12 3l4 4-4 4"></path></svg>
+              新棋盘
+            </button>
+          </div>
+        </section>
+
+        <aside class="game-panel number-panel" aria-label="2048 信息">
+          <div class="panel-heading">
+            <p class="panel-title">当前对局</p>
+            <span class="status-light"></span>
+          </div>
+          <div class="number-summary">
+            <span data-number-step>00 / 步</span>
+          </div>
+          <div class="game-message" data-number-message role="status" aria-live="polite"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+
+  <dialog class="confirm-dialog" data-confirm-dialog aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title" data-confirm-title>重新开始？</h2>
+      <p data-confirm-copy>当前棋局会被清空。</p>
+      <div class="dialog-actions">
+        <button class="secondary-button" value="cancel">取消</button>
+        <button class="primary-button" value="confirm">确定</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" data-toast role="status" aria-live="polite" hidden></div>
+</body>
+</html>
+
+
+

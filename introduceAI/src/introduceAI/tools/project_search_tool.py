@@ -39,12 +39,13 @@ def create_knowledge_search(knowledge:KnowledgeBase,*,model=None)->BaseTool:
     """将当前公开资料库接入现有工具注册流程。"""
 
     @tool
-    def project_search(query:str,runtime:ToolRuntime)->list[dict[str,str]]:
-        """查询公开资料并返回相关正文和出处。"""
+    def project_search(query:str,runtime:ToolRuntime)->list[str]:
+        """查询公开资料并返回相关正文。"""
         question=next(
             (msg.text for msg in reversed(runtime.state["messages"]) if isinstance(msg,HumanMessage)),
             query,
         )
-        return knowledge.search(query,question,model=model)
+        results=knowledge.search(query,question,model=model)
+        return [result["content"] for result in results]
 
     return project_search
