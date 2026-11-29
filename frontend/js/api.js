@@ -1,9 +1,9 @@
 async function requestApi(path, { method = 'GET', body, chatAccount } = {}) {
   const res = await fetchApi(path, { method, body, chatAccount });
   if (res.status === 204) return;
-  const data = await res.json().catch(() => null);
-  if (data !== null) return data;
-  throw new Error('后端返回了无法读取的响应。');
+  return res.json().catch(() => {
+    throw new Error('后端返回了无法读取的响应。');
+  });
 }
 
 async function fetchApi(path, { method, body, chatAccount }) {
@@ -30,13 +30,26 @@ async function fetchApi(path, { method, body, chatAccount }) {
 }
 
 async function streamChat(body, onEvent, chatAccount) {
-  const res = await fetchApi('/api/chat/stream', { method: 'POST', body, chatAccount });
+  const options = { method: 'POST', body, chatAccount };
+  let res;
+  try {
+    res = await fetchApi('/api/chat/stream', options);
+  } catch (error) {
+    if (error.status !== 405 && error.status !== 501) throw error;
+    // Only fall back when the streaming endpoint explicitly declined the request.
+    const data = await requestApi('/api/chat', options);
+    onEvent({ type: 'start', thread_id: data.thread_id });
+    if (data.answer) onEvent({ type: 'delta', text: data.answer });
+    return data.todo_confirmation
+      ? { type: 'todo_confirmation', thread_id: data.thread_id, ...data.todo_confirmation }
+      : { type: 'done', trace_id: data.trace_id, todo_created: data.todo_created };
+  }
   if (!res.body || !res.headers.get('content-type')?.includes('application/x-ndjson')) {
     throw new Error('后端未返回聊天流。');
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
-  let traceId;
+  let terminal;
   try {
     while (true) {
       const chunk = await reader.read();
@@ -49,14 +62,16 @@ async function streamChat(body, onEvent, chatAccount) {
         const event = JSON.parse(line);
         if (event.type === 'error') {
           const error = new Error(event.message);
+          error.status = event.status ?? event.status_code;
           error.traceId = event.trace_id;
           throw error;
         }
         onEvent(event);
-        if (event.type === 'done') traceId = event.trace_id;
+        if (event.type === 'done' || event.type === 'todo_confirmation') terminal = event;
       }
     }
-    if (traceId === undefined || buffer.trim()) throw new Error('回复连接中断。');
+    if (!terminal || buffer.trim()) throw new Error('回复连接中断。');
+    return terminal;
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();

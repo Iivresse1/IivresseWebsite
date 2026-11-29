@@ -737,6 +737,8 @@ img, svg { display: block; max-width: 100%; }
 }
 
 .chat-markdown { white-space: normal; }
+.chat-todo-schedule { color: var(--muted); font-size: .85em; }
+.chat-todo-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .45rem; }
 .chat-markdown > :first-child { margin-top: 0; }
 .chat-markdown > :last-child { margin-bottom: 0; }
 .chat-markdown :is(p, ul, ol, blockquote, pre, table) { margin-block: 0 .75em; }
