@@ -44,6 +44,18 @@ function editTodo(todo) {
   todoForm.elements.title.focus();
 }
 
+function formatTodoSchedule(todo, slice = 0) {
+  // Shared schedule formatting for the plan list and chat confirmation card.
+  const shorten = (value) => (slice ? value.slice(0, slice) : value);
+  const wrap = (label, value) => (value ? label + " " + shorten(value).replace("T", " ") : null);
+  return [
+    todo.date && "日期 " + todo.date,
+    wrap("开始", todo.start),
+    wrap("结束", todo.end),
+    wrap("截止", todo.deadline),
+  ].filter(Boolean);
+}
+
 function renderTodoRow(todo) {
   const row = document.createElement('div');
   row.className = 'todo-row';
@@ -64,11 +76,7 @@ function renderTodoRow(todo) {
   const title = document.createElement('h3');
   title.textContent = todo.title;
   const time = document.createElement('small');
-  const times = [
-    todo.start && `开始 ${todo.start.slice(0, 16).replace('T', ' ')}`,
-    todo.end && `结束 ${todo.end.slice(0, 16).replace('T', ' ')}`,
-    todo.deadline && `截止 ${todo.deadline.slice(0, 16).replace('T', ' ')}`
-  ].filter(Boolean);
+  const times = formatTodoSchedule(todo, 16);
   copy.append(title);
   if (times.length || todo.date) {
     time.textContent = times.join(' · ') || '全天';
@@ -134,7 +142,7 @@ function renderTodoGroup(label, todos) {
 function renderTodos(data) {
   todoDate.textContent = data.date;
   const groups = [renderTodoGroup('今日', data.todos)];
-  if (data.unscheduled?.length) groups.push(renderTodoGroup('未定日期', data.unscheduled));
+  if (data.unscheduled?.length) groups.push(renderTodoGroup('未排期', data.unscheduled));
   todoLists.replaceChildren(...groups);
 }
 

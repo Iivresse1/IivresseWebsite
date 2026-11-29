@@ -10,7 +10,7 @@ from pydantic import Field
 WEB_SEARCH_TOOL = "web_search_tool"
 
 
-def web_sources(content) -> list[dict[str, str]]:
+def web_sources(content: str | list[dict[str, str]] | object) -> list[dict[str, str]]:
     """从网页搜索回执提取可公开展示的标题和地址。"""
     if isinstance(content, str):
         try:

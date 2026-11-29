@@ -48,6 +48,8 @@ class TodoState(MessagesState):
 
 TODO_KEYWORDS = re.compile(r"待办|\bto[ -]?do\b", re.IGNORECASE)
 
+TODO_ALREADY_HANDLED = "待办确认已处理。"
+
 INTAKE_PROMPT = """你负责判断用户当前这轮是否明确要求新建一条个人计划待办。
 只有明确要求新增，或用户正在补充刚才助手明确追问的新建请求，才使用 create。
 问用法、讨论、转述、引用、否定、查询或修改已有待办一律使用 ordinary。
@@ -136,17 +138,17 @@ def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: 
     state = workflow.get_state(config)
     messages = state.values.get("messages", [])
     if not messages:
-        raise ValueError("待办确认不存在或已处理。")
+        raise ValueError(TODO_ALREADY_HANDLED)
     last = messages[-1]
     call = (messages[-2] if isinstance(last, ToolMessage) else last).tool_calls[0]
     if call["id"] != decision.request_id:
-        raise ValueError("待办确认不存在或已处理。")
+        raise ValueError(TODO_ALREADY_HANDLED)
 
     if not state.next and isinstance(last, ToolMessage):
         # The tool finished, but its reply may still need to be saved to chat history.
         completed_decision = "approve" if last.status == "success" else "reject"
         if last.tool_call_id != decision.request_id or completed_decision != decision.decision:
-            raise ValueError("待办确认已处理。")
+            raise ValueError(TODO_ALREADY_HANDLED)
         return TodoPreview.model_validate(call["args"])
 
     if state.interrupts:
@@ -154,7 +156,7 @@ def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: 
     else:
         # With synchronous checkpoints, a saved review is reused if the write must be retried.
         if state.next != ("create",) or decision.decision != "approve":
-            raise ValueError("待办确认已处理")
+            raise ValueError(TODO_ALREADY_HANDLED)
         inputs = None
     result = workflow.invoke(inputs, config=config, context={"user_id": user_id}, durability="sync")
     receipt = result["messages"][-1]

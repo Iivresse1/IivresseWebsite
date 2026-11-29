@@ -213,12 +213,7 @@ function showChatConfirmation({ request_id, todo, approved = false }) {
     title.textContent = approved ? `待保存：${todo.title}` : `确认创建待办：${todo.title}`;
     const schedule = document.createElement('div');
     schedule.className = 'chat-todo-schedule';
-    schedule.textContent = [
-      todo.date && `日期 ${todo.date}`,
-      todo.start && `开始 ${todo.start.replace('T', ' ')}`,
-      todo.end && `结束 ${todo.end.replace('T', ' ')}`,
-      todo.deadline && `截止 ${todo.deadline.replace('T', ' ')}`
-    ].filter(Boolean).join(' · ') || '未排期';
+    schedule.textContent = formatTodoSchedule(todo).join(' · ') || '未排期';
     const actions = document.createElement('div');
     actions.className = 'chat-todo-actions';
     for (const [decision, label] of decisions) {
@@ -578,10 +573,14 @@ async function waitForChatConfirmation(id, currentAccount, view) {
     try {
       return await getChatConfirmation(id, currentAccount);
     } catch (error) {
-      if (error.status !== 409 || Date.now() >= deadline) throw error;
+      // A busy thread is transient: keep waiting while this view is current,
+      // then treat the thread as having no pending confirmation instead of failing.
+      if (error.status !== 409) throw error;
+      if (Date.now() >= deadline) return null;
       await new Promise((resolve) => setTimeout(resolve, 750));
     }
   }
+  return null;
 }
 
 async function sendChat(input) {
