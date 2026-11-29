@@ -13,8 +13,6 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor, SpanExporter
 from opentelemetry.trace import Span, Status, StatusCode
 
-from agent.rag_sync_span_processor import RagSyncSpanProcessor
-
 """观测量"""
 #
 tracer=trace.get_tracer("introduceai")
@@ -56,12 +54,7 @@ def configure_telemetry(*, span_exporter: SpanExporter | None = None)->tuple[Tra
             metric_readers=[PeriodicExportingMetricReader(OTLPMetricExporter())]
 
         if span_exporter is not None:
-            processor=(
-                RagSyncSpanProcessor
-                if os.getenv("INTRODUCEAI_RAG_SYNC_ERRORS_ONLY","1") == "1"
-                else BatchSpanProcessor
-            )
-            tracer_provider.add_span_processor(processor(span_exporter))
+            tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
 
     meter_provider=MeterProvider(resource=resource,metric_readers=metric_readers)
     trace.set_tracer_provider(tracer_provider)
@@ -98,10 +91,12 @@ def observed_turn():
     with observed_span("agent.turn") as span:
         try:
             yield span
+            span.set_status(Status(StatusCode.OK))
         except Exception:
             outcome="error"
             raise
         finally:
+            span.set_attribute("outcome",outcome)
             attributes={"outcome":outcome}
             turn_count.add(1,attributes)
             turn_duration.record(perf_counter()-started,attributes)

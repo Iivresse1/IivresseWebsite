@@ -1,0 +1,14 @@
+{
+  "name": "livresse-leisure-game-room",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node tests/game-core.test.js && node tests/server.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

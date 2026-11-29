@@ -5,3 +5,5 @@
 __pycache__/
 *.py[cod]
 /introduceAI/src/introduceAI/data/
+node_modules/
+*.log
