@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f221b">
+  <title>助手原型 · livresse</title>
+  <link rel="icon" href="assets/wing.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/assistant-prototype.css">
+  <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
+  <script src="js/assistant-prototype.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <button class="brand" type="button" data-prototype-home aria-label="Home">
+        <span class="brand-mark wing-mark" aria-hidden="true"></span>
+        <span>livresse</span>
+      </button>
+
+      <div class="site-nav-shell" data-nav-shell>
+        <div class="site-nav-viewport" data-nav-scroll>
+          <nav class="site-nav" aria-label="Primary navigation">
+            <a href="index.html#home" data-view="home">Home</a>
+            <a href="#assistant" data-view="assistant" aria-current="page">ASSISTANT</a>
+            <a href="index.html#plan" data-view="plan">PLAN</a>
+            <a href="index.html#leisure" data-view="leisure">GAME</a>
+          </nav>
+        </div>
+      </div>
+
+      <div class="header-actions" aria-label="Account">
+        <a class="account-link" href="index.html#sign-in">Sign in</a>
+        <a class="account-link account-link-primary" href="index.html#sign-up">Sign up</a>
+        <button class="account-link" type="button" data-auth-logout hidden>Sign out</button>
+      </div>
+    </div>
+  </header>
+  <main class="page-content">
+      <section class="panel assistant-panel" id="assistant" aria-label="助手" lang="zh-CN">
+        <aside class="assistant-sidebar" aria-label="会话">
+          <label class="assistant-search">
+            <input type="search" data-chat-search placeholder="搜索会话" aria-label="搜索会话" aria-controls="assistant-threads">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="4.75"/><path d="m12 12 4 4"/></svg>
+          </label>
+          <div class="assistant-thread-header">
+            <h2 class="assistant-section-label">会话</h2>
+            <button type="button" class="assistant-new" data-chat-new>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9 4H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-4"></path><path d="m8 12 .5-2.5 6-6a1.4 1.4 0 0 1 2 2l-6 6z"></path></svg>
+              新建会话
+            </button>
+            <button type="button" class="assistant-archive" data-chat-archive aria-pressed="false" aria-controls="assistant-threads">已归档</button>
+          </div>
+          <nav class="assistant-threads" id="assistant-threads" data-chat-threads aria-label="会话列表"></nav>
+          <p class="assistant-search-empty" data-chat-search-empty role="status" hidden>没有匹配的会话</p>
+          <button class="assistant-settings-trigger" type="button" data-assistant-settings aria-haspopup="dialog" aria-controls="assistant-settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+            设置
+          </button>
+        </aside>
+        <div class="assistant-conversation">
+          <div class="assistant-empty" data-chat-empty>
+            <p>有什么想了解的？</p>
+            <button class="prototype-prompt" type="button">试发「介绍一下这个网站」</button>
+          </div>
+          <div class="assistant-messages" data-chat-messages role="log" aria-live="polite" aria-label="聊天记录" hidden></div>
+          <form class="workspace-composer" data-chat-form>
+            <div class="composer-attachment" data-chat-attachment hidden>
+              <img alt="" data-chat-image-preview>
+              <span data-chat-image-name></span>
+              <button type="button" class="composer-tool" data-chat-image-remove aria-label="移除图片"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8"/></svg></button>
+            </div>
+            <textarea aria-label="输入消息" placeholder="有什么想说的吗" rows="1" maxlength="4000"></textarea>
+            <div class="composer-toolbar">
+              <input type="file" data-chat-image accept="image/png,image/jpeg,image/webp" hidden>
+              <button type="button" class="composer-tool" data-chat-image-add aria-label="上传图片" title="上传图片">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11m-5.5-5.5h11"/></svg>
+              </button>
+              <p class="workspace-status" data-chat-status role="status"></p>
+              <button type="button" class="composer-tool composer-remote" aria-label="远程（待接入）" title="远程（待接入）" aria-disabled="true">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="1.5"/><path d="m7 16 3-3 3 3z"/></svg>
+              </button>
+              <button type="button" class="composer-tool" data-chat-voice aria-label="语音输入" aria-pressed="false" title="语音输入" disabled>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="8" y="3" width="4" height="8" rx="2"/><path d="M5.5 9.5a4.5 4.5 0 0 0 9 0M10 14v3m-2 0h4"/></svg>
+              </button>
+              <button class="composer-send" type="submit" aria-label="发送消息" disabled>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"></path></svg>
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+  </main>
+  <dialog class="auth-dialog assistant-settings-dialog" id="assistant-settings" aria-labelledby="assistant-settings-title" lang="zh-CN">
+    <section class="auth-main">
+      <header class="prototype-settings-header">
+      <button class="auth-close" type="button" data-settings-close aria-label="关闭助手设置">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+      </button>
+      <h2 id="assistant-settings-title">助手设置</h2>
+      </header>
+      <p class="settings-status" data-settings-status role="status"></p>
+      <form class="auth-form" data-settings-form>
+        <fieldset>
+          <legend>模型配置</legend>
+          <label class="settings-toggle">
+            <input type="checkbox" name="custom_model"> 使用自定义 OpenAI 兼容模型
+          </label>
+          <p class="settings-hint" data-settings-model-default>当前使用站点默认模型。</p>
+          <div class="settings-fields" data-settings-model-fields hidden>
+            <label class="auth-field">模型名称
+              <input type="text" name="model" maxlength="200" autocomplete="off">
+            </label>
+            <label class="auth-field">接口地址
+              <input type="url" name="base_url" maxlength="500" placeholder="https://api.openai.com/v1" autocomplete="off">
+            </label>
+            <label class="auth-field">模型 API Key
+              <input type="password" name="api_key" maxlength="4096" autocomplete="new-password">
+            </label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>联网搜索</legend>
+          <label class="auth-field">Tavily API Key（可选）
+            <input type="password" name="tavily_key" maxlength="4096" autocomplete="new-password" aria-describedby="settings-search-hint">
+          </label>
+          <p class="settings-hint" id="settings-search-hint">原型设置仅在本次预览中生效。</p>
+          <label class="settings-toggle" data-settings-clear-search hidden>
+            <input type="checkbox" name="clear_tavily"> 清除已保存的 Tavily 密钥
+          </label>
+        </fieldset>
+        <button class="auth-submit settings-save" type="submit">保存设置</button>
+      </form>
+    </section>
+  </dialog>
+</body>
+</html>

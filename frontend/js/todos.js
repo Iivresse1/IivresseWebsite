@@ -69,8 +69,11 @@ function renderTodoRow(todo) {
     todo.end && `结束 ${todo.end.slice(0, 16).replace('T', ' ')}`,
     todo.deadline && `截止 ${todo.deadline.slice(0, 16).replace('T', ' ')}`
   ].filter(Boolean);
-  time.textContent = times.join(' · ') || '全天';
-  copy.append(title, time);
+  copy.append(title);
+  if (times.length || todo.date) {
+    time.textContent = times.join(' · ') || '全天';
+    copy.append(time);
+  }
 
   const tag = document.createElement('span');
   tag.className = 'todo-tag';
@@ -110,23 +113,29 @@ function renderTodoRow(todo) {
   return row;
 }
 
-function renderTodos(data) {
-  todoDate.textContent = data.date;
+function renderTodoGroup(label, todos) {
   const section = document.createElement('section');
   section.className = 'todo-group';
   const title = document.createElement('h2');
-  title.textContent = '今日';
+  title.textContent = label;
   const count = document.createElement('span');
-  count.textContent = data.todos.length;
+  count.textContent = todos.length;
   title.append(count);
   section.append(title);
-  if (!data.todos.length) {
+  if (!todos.length) {
     const empty = document.createElement('p');
     empty.textContent = '暂无待办';
     section.append(empty);
   }
-  for (const todo of data.todos) section.append(renderTodoRow(todo));
-  todoLists.replaceChildren(section);
+  for (const todo of todos) section.append(renderTodoRow(todo));
+  return section;
+}
+
+function renderTodos(data) {
+  todoDate.textContent = data.date;
+  const groups = [renderTodoGroup('今日', data.todos)];
+  if (data.unscheduled?.length) groups.push(renderTodoGroup('未定日期', data.unscheduled));
+  todoLists.replaceChildren(...groups);
 }
 
 async function loadTodos() {

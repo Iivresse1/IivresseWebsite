@@ -6,7 +6,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from agent.core.react import LoopResult
-from agent.observability import observed_span, record_llm_usage
+from agent.model_telemetry import invoke_structured
 from agent.prompt.prompt import VERIFIER_PROMPT
 
 
@@ -61,12 +61,9 @@ class Verifier:
 
         evidence_text=json.dumps(evidence,ensure_ascii=False)
         evidence_content=[{"type":"text","text":evidence_text},*images] if images else evidence_text
-        with observed_span("llm.call",attributes={"role":"verifier"}) as span:
-            res=self._model.invoke([
-                SystemMessage(content=VERIFIER_PROMPT),
-                HumanMessage(content=evidence_content),
-            ])
-            record_llm_usage(span,"verifier",res["raw"])
-            if res["parsing_error"] is not None:
-                raise res["parsing_error"]
-            return Judge.model_validate(res["parsed"])
+        return invoke_structured(
+            self._model,
+            [SystemMessage(content=VERIFIER_PROMPT), HumanMessage(content=evidence_content)],
+            role="verifier",
+            result_type=Judge,
+        )

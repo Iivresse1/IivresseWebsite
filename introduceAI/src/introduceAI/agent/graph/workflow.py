@@ -78,6 +78,12 @@ class Verification(NamedTuple):
     reply: AIMessage | None = None
 
 
+class Verification(NamedTuple):
+    outcome: ReviewOutcome
+    update: AgentState
+    reply: AIMessage | None = None
+
+
 def build_workflow(tools:Iterable[BaseTool],
                    research_tool_names:Sequence[str],
                    checkpointer:BaseCheckpointSaver,
@@ -293,6 +299,7 @@ def build_workflow(tools:Iterable[BaseTool],
             "subagent_results": join_result["subagent_results"],
         }
 
+
     def verify(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
         with observe_verification(state["agent"], state["todo_list"], state["retry_count"]) as record:
             outcome, update, reply = review_candidate(state, runtime)
@@ -374,6 +381,9 @@ def build_workflow(tools:Iterable[BaseTool],
     
 
     return graph.compile(checkpointer=checkpointer)
+
+
+
 
 
 

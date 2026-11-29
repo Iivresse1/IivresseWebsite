@@ -1,32 +1,13 @@
-from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from pydantic import model_validator
 
 from service.auth.routes import UserId
+from service.todo.todos import Title, TodoCreate, TodoFields
 
 
 router=APIRouter(prefix="/api/todos")
-Title=Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=400)]
-DateText=Annotated[str,StringConstraints(min_length=1,max_length=40)]
-
-
-class TodoFields(BaseModel):
-    """定义待办的可选日期、计划时间和截止时间。"""
-
-    model_config=ConfigDict(extra="forbid")
-    date:DateText|None=None
-    start:DateText|None=None
-    end:DateText|None=None
-    deadline:DateText|None=None
-
-
-class TodoCreate(TodoFields):
-    """定义新增待办的输入。"""
-
-    title:Title
-    done:bool=False
 
 
 class TodoUpdate(TodoFields):
