@@ -15,8 +15,12 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Send
 
 from agent.core.llm import create_model
+import operator
+
+from agent.core.parallel import Parallel, ParallelJoinResult, SubagentResult, SubagentInput, SUBAGENT_WORKERS
 from agent.core.react import LoopResult, React
 from agent.core.supervisor import TODO_LISTS, Supervisor
 from agent.core.tool_registry import ToolRegistry
@@ -30,7 +34,7 @@ from agent.graph.workflow_telemetry import (
 from agent.model_telemetry import observe_model_call
 from agent.prompt.prompt import PRIMARY_PROMPT, RESEARCH_PROMPT
 from agent.memory.memory import Memory
-from tools.web_search_tools import WEB_SEARCH_TOOL, web_sources
+from tools.web_search_tools import web_sources
 
 logger=logging.getLogger(__name__)
 
@@ -64,6 +68,14 @@ class AgentState(AgentInput,total=False):
     retry_count: int
     review_feedback: str
     approved:bool
+    subagent_results:Annotated[list[SubagentResult],operator.add]
+    parallel_tasks:list
+
+
+class Verification(NamedTuple):
+    outcome: ReviewOutcome
+    update: AgentState
+    reply: AIMessage | None = None
 
 
 class Verification(NamedTuple):
@@ -87,11 +99,12 @@ def build_workflow(tools:Iterable[BaseTool],
     verifier=Verifier(model)
     primary = React(model, registry.all_tools(), PRIMARY_PROMPT, role="primary")
     research = React(model, registry.select(research_tool_names), RESEARCH_PROMPT, role="research")
+    parallel = Parallel(model, registry)
 
     def start_turn(state:AgentState,runtime:Runtime[AgentContext])->AgentState:
         """清空上轮状态，并一次选定直接回复或执行路径。"""
         reset={"retry_count":0,"review_feedback":"","approved":False,
-               "candidate_reply":None,"tool_results":[]}
+               "candidate_reply":None,"tool_results":[],"subagent_results":[],"parallel_tasks":[]}
         return {**reset,**dispatch({**state,**reset},runtime)}
 
     def simple(state:AgentState,runtime:Runtime[AgentContext])->AgentState:
@@ -173,11 +186,11 @@ def build_workflow(tools:Iterable[BaseTool],
 
         action = state["todo_list"] == "action"
         results = state["tool_results"]
-        cleared: AgentState = {"candidate_reply": None, "tool_results": [], "review_feedback": ""}
+        cleared: AgentState = {"candidate_reply": None, "tool_results": [], "review_feedback": "", "subagent_results": [], "parallel_tasks": []}
         if not action and candidate.text.strip():
-            searches = [result for result in results if result.name == WEB_SEARCH_TOOL]
+            searches = [result for result in results if result.name == "web_search_tool"]
             if searches and all(result.status == "success" for result in searches):
-                return Verification("skip_after_web_search", {**cleared, "approved": True}, candidate)
+                return Verification("read_only_answer", {**cleared, "approved": True}, candidate)
 
         try:
             judge = verifier.verify(
@@ -213,6 +226,79 @@ def build_workflow(tools:Iterable[BaseTool],
                 answer += " 可核对的来源：\n" + "\n".join(f"- <{url}>" for url in sources[:5])
             answer += "\n\n" + feedback
         return Verification("exhausted", cleared, AIMessage(content=answer))
+
+    def parallel_fanout(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
+        """调用拆分器获取子任务列表，存入 state 供条件边路由。"""
+        tasks = parallel.plan_tasks(
+            messages_with_preferences(state, runtime),
+            state["todo_list"],
+            state["review_feedback"],
+        )
+        return {"parallel_tasks": tasks}
+
+    def route_parallel_tasks(state: AgentState) -> list[Send]:
+        """将拆分结果转为 Send 指令，派给子Agent节点。"""
+        tasks = state.get("parallel_tasks") or []
+        return [
+            Send(
+                f"subagent_{task.worker}",
+                SubagentInput(
+                    worker=task.worker,
+                    task=task.task,
+                    todo_list=state["todo_list"],
+                    messages=state["messages"],
+                ),
+            )
+            for task in tasks
+        ]
+
+    def make_subagent_node(worker: str):
+        """为指定 worker 生成子Agent节点函数。"""
+        def subagent_node(payload: SubagentInput) -> dict:
+            react = parallel._workers[worker]
+            try:
+                result = react.run(
+                    payload["messages"],
+                    [payload["task"]],
+                    candidate_chunks=None,
+                    activity=None,
+                )
+                sub_result = SubagentResult(
+                    worker=worker,
+                    task=payload["task"],
+                    summary=result["candidate"].text[:200],
+                    status="success",
+                    candidate=result["candidate"],
+                    tool_results=result["tool_results"],
+                )
+                return {"subagent_results": [sub_result]}
+            except Exception:
+                logger.warning("子Agent %s 执行失败", worker, exc_info=True)
+                sub_result = SubagentResult(
+                    worker=worker,
+                    task=payload["task"],
+                    summary="",
+                    status="failed",
+                    candidate=None,
+                    tool_results=[],
+                )
+                return {"subagent_results": [sub_result]}
+        return subagent_node
+
+    def parallel_join(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
+        """合并各子Agent结果，产出最终候选回复。"""
+        results = state["subagent_results"]
+        join_result = parallel.join(
+            results,
+            messages_with_preferences(state, runtime),
+            state["todo_list"],
+        )
+        return {
+            "candidate_reply": join_result["candidate"],
+            "tool_results": join_result["tool_results"],
+            "subagent_results": join_result["subagent_results"],
+        }
+
 
     def verify(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
         with observe_verification(state["agent"], state["todo_list"], state["retry_count"]) as record:
@@ -271,15 +357,21 @@ def build_workflow(tools:Iterable[BaseTool],
     graph.add_node("verify",verify)
     graph.add_node("process_memory",process_memory)
     graph.add_node("simple",simple)
+    graph.add_node("parallel_fanout", parallel_fanout)
+    for worker_name in SUBAGENT_WORKERS:
+        graph.add_node(f"subagent_{worker_name}", make_subagent_node(worker_name))
+    graph.add_node("parallel_join", parallel_join)
 
     graph.add_edge(START, "start_turn")
     graph.add_conditional_edges(
-        "start_turn",choose_agent,{"primary":"primary","research":"research","simple":"simple"}
+        "start_turn",choose_agent,{"primary":"primary","research":"research","simple":"simple","parallel":"parallel_fanout"}
     )
     graph.add_edge("simple",END)
     graph.add_conditional_edges(
-        "dispatch", choose_agent, {"primary": "primary", "research": "research", "simple":"simple"}
+        "dispatch", choose_agent, {"primary": "primary", "research": "research", "simple":"simple", "parallel": "parallel_fanout"}
     )
+    graph.add_conditional_edges("parallel_fanout", route_parallel_tasks)
+    graph.add_edge("parallel_join","verify")
     graph.add_edge("primary","verify")
     graph.add_edge("research","verify")
     graph.add_conditional_edges(
@@ -289,6 +381,16 @@ def build_workflow(tools:Iterable[BaseTool],
     
 
     return graph.compile(checkpointer=checkpointer)
+
+
+
+
+
+
+
+
+
+
 
 
 

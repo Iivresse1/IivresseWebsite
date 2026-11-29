@@ -262,6 +262,7 @@ function appendChatLinks(body) {
 }
 
 const activityToolLabels = { project_search: '查阅站内资料', web_search_tool: '搜索网页' };
+const activityWorkerLabels = { jason: 'Jason', wage: 'Wage', muck: 'Muck' };
 const activityToolStatuses = { running: '执行中', done: '完成', error: '失败' };
 
 function createChatActivity(body) {
@@ -284,7 +285,8 @@ function createChatActivity(body) {
         item.className = 'chat-activity-tool';
         const heading = document.createElement('div');
         const name = document.createElement('span');
-        name.textContent = activityToolLabels[event.name] || event.name;
+        const workerTag = event.worker ? (activityWorkerLabels[event.worker] || event.worker) + ' · ' : '';
+name.textContent = workerTag + (activityToolLabels[event.name] || event.name);
         const status = document.createElement('small');
         const query = document.createElement('p');
         query.className = 'chat-activity-query';
@@ -1044,6 +1046,7 @@ function showView(scroll = false) {
   const view = panels.find((panel) => `#${panel.id}` === location.hash) ?? panels[0];
   for (const panel of panels) panel.hidden = panel !== view;
   for (const link of links) {
+    if (link.dataset.leisureGame) continue;
     if (link.dataset.view === view.id) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
@@ -1062,6 +1065,27 @@ if (!location.hash) history.replaceState(null, '', '#home');
 showView(false);
 const projectPanel = document.querySelector('#project-panel');
 const projectOpen = document.querySelector('[data-project-open]');
+
+function setLeisureGame(game) {
+  const links = [...document.querySelectorAll('[data-leisure-game]')];
+  const frames = [...document.querySelectorAll('[data-leisure-frame]')];
+  if (!links.length || !frames.length) return;
+  for (const link of links) {
+    if (link.dataset.leisureGame === game) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  for (const frame of frames) {
+    frame.classList.toggle('is-active', frame.dataset.leisureFrame === game);
+    if (frame.dataset.leisureFrame === game) frame.src = frame.src;
+  }
+}
+
+document.addEventListener('click', (event) => {
+  const link = event.target.closest('[data-leisure-game]');
+  if (!link) return;
+  event.preventDefault();
+  setLeisureGame(link.dataset.leisureGame);
+});
 
 function openProjectPanel() {
   if (projectPanel.open) return;
@@ -1537,3 +1561,4 @@ if (authDialog) {
     history.replaceState(null, '', '#home');
   }
 }
+
