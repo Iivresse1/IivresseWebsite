@@ -86,5 +86,3 @@ uv run --locked uvicorn service.demo:app --host 127.0.0.1 --port 8000 --workers 
 
 - 网站悬浮球的设计借鉴了 [blessonism/grok-icon-study](https://github.com/blessonism/grok-icon-study)。
 - 助手的免费模型池参考了免费模型目录的动态获取与可用性检测思路，见 [Ebony-Vinyl/dsh-our-free-model](https://github.com/Ebony-Vinyl/dsh-our-free-model)。
-
-感谢两个项目的作者和贡献者分享他们的设计与实现。
