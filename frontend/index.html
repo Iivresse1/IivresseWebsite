@@ -7,20 +7,11 @@
   <meta name="description" content="livresse | Websites — projects, experiments, and notes on making things for the web.">
   <title>livresse | Websites</title>
   <link rel="icon" href="assets/wing.svg?v=solid" type="image/svg+xml" sizes="any">
-  <link rel="stylesheet" href="css/style.css?v=5">
-  <script src="assets/helper/geometry-data.js" defer></script>
-  <script src="assets/helper/src/math.js" defer></script>
-  <script src="assets/helper/src/tables.js" defer></script>
-  <script src="assets/helper/src/pose.js" defer></script>
-  <script src="assets/helper/src/tricks.js" defer></script>
-  <script src="assets/helper/src/fx.js" defer></script>
-  <script src="assets/helper/src/eyes.js" defer></script>
-  <script src="assets/helper/src/character.js" defer></script>
-  <script src="assets/helper/pixel-body.js" defer></script>
+  <link rel="stylesheet" href="css/style.css?v=cloud2">
   <script src="js/api.js?v=3" defer></script>
   <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
   <script src="js/swipe-row.js" defer></script>
-  <script src="js/app.js?v=3" defer></script>
+  <script src="js/app.js?v=cloud2" defer></script>
   <script src="js/todos.js" defer></script>
 </head>
 <body>
@@ -297,7 +288,11 @@
   </dialog>
   <div class="helper-widget" data-helper-widget hidden>
     <button class="helper-orb" type="button" data-helper-toggle aria-controls="helper-composer helper-chat" aria-expanded="false" aria-label="打开助手聊天">
-      <svg class="helper-orb-character" data-helper-character role="img" aria-label="像素小助手"></svg>
+      <span class="cloud-float" aria-hidden="true"><span class="cloud-shape">
+        <img src="assets/helper/cloud-body.png" alt="">
+        <img class="cloud-eye left" src="assets/helper/cloud-left.png" alt="">
+        <img class="cloud-eye right" src="assets/helper/cloud-right.png" alt="">
+      </span></span>
     </button>
 
     <form class="helper-composer" id="helper-composer" data-helper-form hidden>
