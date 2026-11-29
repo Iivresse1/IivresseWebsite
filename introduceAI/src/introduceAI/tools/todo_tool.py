@@ -5,10 +5,12 @@ from langgraph.runtime import get_runtime
 
 from service.todo.todos import TodoPreview, Todos
 
+CREATE_TODO_TOOL_NAME = "create_plan_todo"
+
 
 def create_todo_tool(todos: Todos):
     """注册只允许为认证账号新增待办的工具。"""
-    @tool
+    @tool(CREATE_TODO_TOOL_NAME)
     def create_plan_todo(
         title: str,
         date: str | None,

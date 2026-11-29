@@ -93,10 +93,13 @@ class ChatTodoTests(TestCase):
             event = json.loads(response.text.splitlines()[-1])
             self.assertEqual(event["type"], "todo_confirmation", event)
             self.assertEqual(event["todo"]["title"], "整理周报")
-            return event["thread_id"], {"request_id": event["request_id"], "todo": event["todo"]}
+            return event["thread_id"], {
+                "request_id": event["request_id"], "todo": event["todo"], "approved": event["approved"],
+            }
         response = self.client.post("/api/chat", json={"message": CREATE_MESSAGE})
         self.assertEqual(response.status_code, 200, response.text)
         data = response.json()
+        self.assertEqual(data["answer"], "")
         pending = data["todo_confirmation"]
         self.assertEqual(pending["todo"]["title"], "整理周报")
         return data["thread_id"], pending
@@ -114,8 +117,27 @@ class ChatTodoTests(TestCase):
         self.assertEqual(self.titles().count("整理周报"), initial_count)
         endpoint = f"/api/chat/{thread_id}/todo-confirmation"
         self.assertEqual(self.client.get(endpoint).json(), pending)
+        history_endpoint = f"/api/chat/{thread_id}"
+        self.assertEqual(self.client.get(history_endpoint).json(), [
+            {"role": "user", "text": CREATE_MESSAGE},
+        ])
 
         body = self.decision(thread_id, pending, "approve")
+        with patch.object(controller.app.state.todos, "create", side_effect=OSError("Todo unavailable")):
+            failure = self.client.post("/api/chat/stream", json=body)
+        self.assertEqual(failure.status_code, 500, failure.text)
+        self.assertEqual(self.titles().count("整理周报"), initial_count)
+        self.assertEqual(self.client.get(endpoint).json(), {**pending, "approved": True})
+        wrong_decision = self.client.post("/api/chat", json=self.decision(thread_id, pending, "reject"))
+        self.assertEqual(wrong_decision.status_code, 409, wrong_decision.text)
+
+        with patch.object(controller, "save_todo_chat_messages", side_effect=OSError("transcript unavailable")):
+            failure = self.client.post("/api/chat/stream", json=body)
+        self.assertEqual(failure.status_code, 500, failure.text)
+        self.assertEqual(self.titles().count("整理周报"), initial_count + 1)
+        wrong_decision = self.client.post("/api/chat", json=self.decision(thread_id, pending, "reject"))
+        self.assertEqual(wrong_decision.status_code, 409, wrong_decision.text)
+
         response = self.client.post("/api/chat/stream", json=body)
         self.assertEqual(response.status_code, 200, response.text)
         events = [json.loads(line) for line in response.text.splitlines()]
@@ -123,7 +145,11 @@ class ChatTodoTests(TestCase):
         self.assertTrue(events[-1]["todo_created"])
         self.assertIsNone(self.client.get(endpoint).json())
         repeated = self.client.post("/api/chat", json=body)
-        self.assertIn(repeated.status_code, (200, 404, 409), repeated.text)
+        self.assertEqual(repeated.status_code, 409, repeated.text)
+        self.assertEqual(self.client.get(history_endpoint).json(), [
+            {"role": "user", "text": CREATE_MESSAGE},
+            {"role": "assistant", "text": "已创建待办：整理周报"},
+        ])
         self.assertEqual(self.titles().count("整理周报"), initial_count + 1)
 
         self.use_account("other")

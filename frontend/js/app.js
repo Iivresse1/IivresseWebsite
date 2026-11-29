@@ -202,14 +202,15 @@ function appendChatMessage(role, text, image) {
   return { page, bubble };
 }
 
-function showChatConfirmation({ request_id, todo }) {
+function showChatConfirmation({ request_id, todo, approved = false }) {
   const { page, bubble } = appendChatMessage('assistant', '');
-  const confirmation = { requestId: request_id, nodes: [page, bubble], buttons: [] };
+  const confirmation = { requestId: request_id, approved, nodes: [page, bubble], buttons: [] };
+  const decisions = approved ? [['approve', '重试保存']] : [['approve', '确认'], ['reject', '取消']];
   for (const node of confirmation.nodes) {
     const body = node.querySelector('.chat-message-body');
     body.classList.remove('chat-markdown');
     const title = document.createElement('strong');
-    title.textContent = `确认创建待办：${todo.title}`;
+    title.textContent = approved ? `待保存：${todo.title}` : `确认创建待办：${todo.title}`;
     const schedule = document.createElement('div');
     schedule.className = 'chat-todo-schedule';
     schedule.textContent = [
@@ -220,7 +221,7 @@ function showChatConfirmation({ request_id, todo }) {
     ].filter(Boolean).join(' · ') || '未排期';
     const actions = document.createElement('div');
     actions.className = 'chat-todo-actions';
-    for (const [decision, label] of [['approve', '确认'], ['reject', '取消']]) {
+    for (const [decision, label] of decisions) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = decision === 'approve' ? 'workspace-button workspace-primary' : 'workspace-button';
@@ -468,7 +469,7 @@ async function syncChatThreads(currentAccount, restore = false) {
     if (restore) {
       const lastThread = sessionStorage.getItem(`introduceai.thread.${userId}`);
       chatArchive.setAttribute('aria-pressed', String(archivedThreads.has(lastThread)));
-      loadChatThread(threadIds.includes(lastThread) ? lastThread : null);
+      loadChatThread(lastThread);
     } else if (activeThread && !threadIds.includes(activeThread)) {
       loadChatThread(null);
     } else {
@@ -529,8 +530,17 @@ async function loadChatThread(id, remember = true) {
   renderChatThreads();
   if (!chatLoading) return;
   try {
+    const confirmation = await waitForChatConfirmation(id, currentAccount, view);
+    if (view !== chatView) return;
     const messages = await requestApi(`/api/chat/${id}`, { chatAccount: currentAccount.user_id });
     if (view !== chatView) return;
+    if (!threadIds.includes(id)) {
+      if (!messages.length && !confirmation) {
+        loadChatThread(null);
+        return;
+      }
+      threadIds.unshift(id);
+    }
     saveChatTitle(id, messages.find((message) => message.role === 'user')?.text);
     for (const message of messages) {
       const { page, bubble } = appendChatMessage(message.role, message.text, message.image);
@@ -542,8 +552,6 @@ async function loadChatThread(id, remember = true) {
       }
     }
     renderChatThreads();
-    const confirmation = await getChatConfirmation(id, currentAccount);
-    if (view !== chatView) return;
     if (confirmation) showChatConfirmation(confirmation);
     chatStatus.textContent = '';
   } catch (error) {
@@ -560,6 +568,18 @@ async function loadChatThread(id, remember = true) {
 
 function getChatConfirmation(id, currentAccount) {
   return requestApi(`/api/chat/${id}/todo-confirmation`, { chatAccount: currentAccount.user_id });
+}
+
+async function waitForChatConfirmation(id, currentAccount, view) {
+  const deadline = Date.now() + 30_000;
+  while (view === chatView) {
+    try {
+      return await getChatConfirmation(id, currentAccount);
+    } catch (error) {
+      if (error.status !== 409 || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 750));
+    }
+  }
 }
 
 async function sendChat(input) {
@@ -682,10 +702,12 @@ async function runChatTurn(payload, input) {
       body.textContent = error.message + trace;
     }
     if (isVisible()) chatStatus.textContent = error.message;
-    if (turn.confirmation && (error.status === 404 || error.status === 409)) {
+    if (turn.confirmation && [404, 409, 500].includes(error.status)) {
       try {
         const latest = await getChatConfirmation(turn.id, currentAccount);
-        if (account !== currentAccount || latest?.request_id === turn.confirmation.requestId) return;
+        if (account !== currentAccount || (!latest && error.status === 500)) return;
+        if (latest?.request_id === turn.confirmation.requestId &&
+            Boolean(latest.approved) === turn.confirmation.approved) return;
         clearConfirmation();
         if (latest && isVisible()) showChatConfirmation(latest);
       } catch (lookupError) {

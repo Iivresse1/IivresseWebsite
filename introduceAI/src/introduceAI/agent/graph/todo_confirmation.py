@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from agent.core.tool_registry import ToolRegistry
 from service.todo.todos import TIMEZONE, TodoPreview, Todos, validate_todo
-from tools.todo_tool import create_todo_tool
+from tools.todo_tool import CREATE_TODO_TOOL_NAME, create_todo_tool
 
 
 class TodoIntake(BaseModel):
@@ -30,6 +30,7 @@ class TodoIntake(BaseModel):
 class TodoConfirmation(BaseModel):
     request_id: str
     todo: TodoPreview
+    approved: bool = False
 
 
 class TodoDecision(BaseModel, extra="forbid"):
@@ -39,6 +40,10 @@ class TodoDecision(BaseModel, extra="forbid"):
 
 class TodoContext(TypedDict):
     user_id: str
+
+
+class TodoState(MessagesState):
+    intake_message: HumanMessage
 
 
 TODO_KEYWORDS = re.compile(r"待办|\bto[ -]?do\b", re.IGNORECASE)
@@ -87,7 +92,7 @@ def build_todo_workflow(checkpointer, todos: Todos):
     def route_review(state: MessagesState) -> str:
         return END if isinstance(state["messages"][-1], ToolMessage) else "create"
 
-    graph = StateGraph(MessagesState, context_schema=TodoContext)
+    graph = StateGraph(TodoState, context_schema=TodoContext)
     graph.add_node("review", approval.after_model)
     graph.add_node("create", ToolNode(registry.all_tools(), handle_tool_errors=False))
     graph.add_edge(START, "review")
@@ -96,11 +101,16 @@ def build_todo_workflow(checkpointer, todos: Todos):
     return graph.compile(checkpointer=checkpointer)
 
 
-def start_todo_confirmation(workflow, thread_key: str, todo: TodoPreview) -> TodoConfirmation:
+def start_todo_confirmation(
+    workflow, thread_key: str, todo: TodoPreview, message: HumanMessage,
+) -> TodoConfirmation:
     request_id = str(uuid4())
-    call = {"name": "create_plan_todo", "id": request_id, "args": todo.model_dump()}
+    call = {"name": CREATE_TODO_TOOL_NAME, "id": request_id, "args": todo.model_dump()}
     workflow.invoke(
-        {"messages": [AIMessage(content="", tool_calls=[call])]},
+        {
+            "messages": [AIMessage(content="", tool_calls=[call])],
+            "intake_message": message.model_copy(update={"id": f"todo-intake:{request_id}"}),
+        },
         config=todo_config(thread_key),
         durability="sync",
     )
@@ -114,12 +124,31 @@ def pending_todo_confirmation(workflow, thread_key: str) -> TodoConfirmation | N
     # An approved call can still be pending execution after a database failure or interruption.
     message = state.values["messages"][-1]
     call = message.tool_calls[0]
-    return TodoConfirmation(request_id=call["id"], todo=TodoPreview.model_validate(call["args"]))
+    return TodoConfirmation(
+        request_id=call["id"],
+        todo=TodoPreview.model_validate(call["args"]),
+        approved=state.next == ("create",),
+    )
 
 
-def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: TodoDecision) -> bool:
+def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: TodoDecision) -> TodoPreview:
     config = todo_config(thread_key)
     state = workflow.get_state(config)
+    messages = state.values.get("messages", [])
+    if not messages:
+        raise ValueError("待办确认不存在或已处理。")
+    last = messages[-1]
+    call = (messages[-2] if isinstance(last, ToolMessage) else last).tool_calls[0]
+    if call["id"] != decision.request_id:
+        raise ValueError("待办确认不存在或已处理。")
+
+    if not state.next and isinstance(last, ToolMessage):
+        # The tool finished, but its reply may still need to be saved to chat history.
+        completed_decision = "approve" if last.status == "success" else "reject"
+        if last.tool_call_id != decision.request_id or completed_decision != decision.decision:
+            raise ValueError("待办确认已处理。")
+        return TodoPreview.model_validate(call["args"])
+
     if state.interrupts:
         inputs = Command(resume={"decisions": [{"type": decision.decision}]})
     else:
@@ -131,4 +160,4 @@ def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: 
     receipt = result["messages"][-1]
     if not isinstance(receipt, ToolMessage) or receipt.tool_call_id != decision.request_id:
         raise RuntimeError("缺少待办操作回执")
-    return decision.decision == "approve"
+    return TodoPreview.model_validate(call["args"])

@@ -39,10 +39,11 @@ async function streamChat(body, onEvent, chatAccount) {
     // Only fall back when the streaming endpoint explicitly declined the request.
     const data = await requestApi('/api/chat', options);
     onEvent({ type: 'start', thread_id: data.thread_id });
+    if (data.todo_confirmation) {
+      return { type: 'todo_confirmation', thread_id: data.thread_id, ...data.todo_confirmation };
+    }
     if (data.answer) onEvent({ type: 'delta', text: data.answer });
-    return data.todo_confirmation
-      ? { type: 'todo_confirmation', thread_id: data.thread_id, ...data.todo_confirmation }
-      : { type: 'done', trace_id: data.trace_id, todo_created: data.todo_created };
+    return { type: 'done', trace_id: data.trace_id, todo_created: data.todo_created };
   }
   if (!res.body || !res.headers.get('content-type')?.includes('application/x-ndjson')) {
     throw new Error('后端未返回聊天流。');

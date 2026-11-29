@@ -313,6 +313,16 @@ def save_todo_chat_messages(app_state, config: dict, messages: list) -> None:
         save_chat_title(app_state, config["configurable"]["thread_id"], history)
 
 
+def missing_todo_intake(app_state, thread_key: str, request_id: str, history: list) -> list:
+    state = app_state.todo_workflow.get_state(todo_config(thread_key))
+    message = state.values.get("intake_message")
+    if message is not None and message.id == f"todo-intake:{request_id}" and not any(
+        entry.id == message.id for entry in history
+    ):
+        return [message]
+    return []
+
+
 def todo_followup(app_state, config: dict) -> list:
     messages = app_state.workflow.get_state(config).values.get("messages", [])
     start = len(messages)
@@ -349,23 +359,26 @@ def handle_todo_intake(app_state, model, message: HumanMessage, config: dict) ->
     thread_key = config["configurable"]["thread_id"]
     if pending_todo_confirmation(app_state.todo_workflow, thread_key) is not None:
         raise HTTPException(409, detail={"message": "请先处理本会话中待确认的待办。"})
-    question = "请确认是否创建这条待办。"
-    save_todo_chat_messages(app_state, config, [message, AIMessage(content=question)])
-    pending = start_todo_confirmation(app_state.todo_workflow, thread_key, todo)
-    return {"answer": question, "todo_confirmation": pending}
+    pending = start_todo_confirmation(app_state.todo_workflow, thread_key, todo, message)
+    save_todo_chat_messages(
+        app_state, config, missing_todo_intake(app_state, thread_key, pending.request_id, [])
+    )
+    return {"answer": "", "todo_confirmation": pending}
 
 
 def handle_todo_decision(app_state, user_id: str, config: dict, decision: TodoDecision) -> dict:
     thread_key = config["configurable"]["thread_id"]
-    pending = pending_todo_confirmation(app_state.todo_workflow, thread_key)
-    if pending is None or pending.request_id != decision.request_id:
+    history = app_state.workflow.get_state(config).values.get("messages", [])
+    if any(message.id == decision.request_id for message in history):
         raise HTTPException(409, detail={"message": "待办确认不存在或已处理。"})
     try:
-        created = resume_todo_confirmation(app_state.todo_workflow, thread_key, user_id, decision)
+        todo = resume_todo_confirmation(app_state.todo_workflow, thread_key, user_id, decision)
     except ValueError as error:
         raise HTTPException(409, detail={"message": "待办确认已处理。"}) from error
-    answer = f"已创建待办：{pending.todo.title}" if created else "已取消创建待办。"
-    save_todo_chat_messages(app_state, config, [AIMessage(content=answer, id=decision.request_id)])
+    created = decision.decision == "approve"
+    answer = f"已创建待办：{todo.title}" if created else "已取消创建待办。"
+    messages = missing_todo_intake(app_state, thread_key, decision.request_id, history)
+    save_todo_chat_messages(app_state, config, [*messages, AIMessage(content=answer, id=decision.request_id)])
     return {"answer": answer, "todo_created": True} if created else {"answer": answer}
 
 
@@ -544,7 +557,16 @@ def archive_chat_thread(thread_id:UUID,body:ChatThreadUpdate,request:Request,use
 @app.get("/api/chat/{thread_id}/todo-confirmation")
 def get_todo_confirmation(thread_id:UUID,request:Request,user_id:ChatUserId)->TodoConfirmation|None:
     thread_key=json.dumps([user_id,str(thread_id)],ensure_ascii=False)
-    return pending_todo_confirmation(request.app.state.todo_workflow,thread_key)
+    app_state=request.app.state
+    with claim_chat_thread(app_state,thread_key):
+        pending=pending_todo_confirmation(app_state.todo_workflow,thread_key)
+        if pending is not None:
+            config={"configurable":{"thread_id":thread_key}}
+            history=app_state.workflow.get_state(config).values.get("messages",[])
+            messages=missing_todo_intake(app_state,thread_key,pending.request_id,history)
+            if messages:
+                save_todo_chat_messages(app_state,config,messages)
+        return pending
 
 
 @app.get("/api/chat/{thread_id}")
@@ -555,6 +577,8 @@ def chat_history(thread_id:UUID,request:Request,user_id:ChatUserId)->list[dict]:
     history=[]
     for message in state.values.get("messages",[]):
         if not isinstance(message,(HumanMessage,AIMessage)):
+            continue
+        if isinstance(message,AIMessage) and message.content == "请确认是否创建这条待办。":
             continue
         item={"role":"user" if isinstance(message,HumanMessage) else "assistant","text":message.text}
         if isinstance(message,AIMessage) and message.additional_kwargs.get("tool_activity"):
