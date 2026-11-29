@@ -3,13 +3,39 @@ import sqlite3
 from contextlib import closing
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Annotated
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from agent.observability import observed_span
 
 
 TIMEZONE=ZoneInfo("Asia/Shanghai")
+
+
+
+Title=Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=400)]
+DateText=Annotated[str,StringConstraints(min_length=1,max_length=40)]
+
+
+class TodoFields(BaseModel):
+    """Optional schedule and deadline fields shared by the Todo and chat APIs."""
+
+    model_config=ConfigDict(extra="forbid")
+    date:DateText|None=None
+    start:DateText|None=None
+    end:DateText|None=None
+    deadline:DateText|None=None
+
+
+class TodoPreview(TodoFields):
+    title:Title
+
+
+class TodoCreate(TodoPreview):
+    done:bool=False
 
 
 def parse_time(value:str)->datetime:
@@ -80,6 +106,11 @@ class Todos:
                 "user_id TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(user_id,id))"
             )
 
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS todo_creation_receipts ("
+                "user_id TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(user_id,id))"
+            )
+
     def today(self,user_id:str,at:datetime|None=None)->dict:
         """返回今日、未定日期和逾期三个列表。"""
         at=at.astimezone(TIMEZONE) if at is not None else datetime.now(TIMEZONE)
@@ -94,12 +125,24 @@ class Todos:
             "overdue":[todo for todo in todos if overdue(todo,at)],
         }
 
-    def create(self,user_id:str,fields:dict)->dict:
-        """校验并保存一条新待办。"""
-        todo={"id":uuid4().hex,**fields}
+    def create(self,user_id:str,fields:dict,*,operation_id:str|None=None)->dict:
+        """Validate and commit a Todo and its optional operation receipt together."""
+        todo={**fields,"id":uuid4().hex}
         validate_todo(todo)
+        body=json.dumps(todo)
         with observed_span("db.todo_write"), closing(sqlite3.connect(self._db_path)) as db, db:
-            db.execute("INSERT INTO todos VALUES (?,?,?)",(user_id,todo["id"],json.dumps(todo)))
+            if operation_id is not None:
+                claimed=db.execute(
+                    "INSERT INTO todo_creation_receipts VALUES (?,?,?) ON CONFLICT(user_id,id) DO NOTHING",
+                    (user_id,operation_id,body),
+                )
+                if claimed.rowcount == 0:
+                    receipt=db.execute(
+                        "SELECT body FROM todo_creation_receipts WHERE user_id=? AND id=?",
+                        (user_id,operation_id),
+                    ).fetchone()
+                    return json.loads(receipt[0])
+            db.execute("INSERT INTO todos VALUES (?,?,?)",(user_id,todo["id"],body))
         return todo
 
     def update(self,user_id:str,todo_id:str,fields:dict)->dict:

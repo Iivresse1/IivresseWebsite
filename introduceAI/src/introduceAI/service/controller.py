@@ -3,7 +3,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Annotated
@@ -20,6 +20,18 @@ from langchain_openai import OpenAIEmbeddings
 from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from agent.graph.todo_confirmation import (
+    TODO_KEYWORDS,
+    TodoConfirmation,
+    TodoDecision,
+    build_todo_workflow,
+    pending_todo_confirmation,
+    prepare_todo,
+    read_todo_intent,
+    resume_todo_confirmation,
+    start_todo_confirmation,
+    todo_config,
+)
 from agent.graph.workflow import build_workflow
 from agent.core.llm import FreePoolChatOpenAI, create_model
 from agent.free_model_pool import FreePoolUnavailable
@@ -50,14 +62,19 @@ PreferenceValue=Annotated[str,StringConstraints(strip_whitespace=True,min_length
 class ChatInput(BaseModel):
     """定义一轮对话请求。"""
 
-    message:MessageText
+    message:MessageText=""
     thread_id:UUID|None=None
     image:ChatImage|None=None
 
+    todo_decision:TodoDecision|None=None
+
     @model_validator(mode="after")
     def require_content(self):
-        """要求本轮提供文字或图片。"""
-        if not self.message and self.image is None:
+        if self.todo_decision is not None:
+            if self.thread_id is None or self.message or self.image is not None:
+                raise ValueError("待办确认需要会话标识，且不能附带新消息")
+            return self
+        if "message" not in self.model_fields_set or (not self.message and self.image is None):
             raise ValueError("请输入消息或添加图片")
         return self
 
@@ -68,6 +85,8 @@ class ChatOutput(BaseModel):
     answer:str
     thread_id:UUID
     trace_id:str
+    todo_confirmation:TodoConfirmation|None=None
+    todo_created:bool|None=None
 
 
 class ChatThreadUpdate(BaseModel):
@@ -165,6 +184,7 @@ async def lifespan(app:FastAPI):
                 memory=memory,
                 model=model,
             )
+            app.state.todo_workflow=build_todo_workflow(checkpointer,app.state.todos)
             app.state.memory=memory
             app.state.checkpointer=checkpointer
             app.state.turn_lock=Lock()
@@ -211,27 +231,32 @@ async def invalid_input(request:Request,error:RequestValidationError):
 
 
 @contextmanager
-def chat_workflow(app_state,user_id:str):
-    """为本轮选择账号模型和搜索配置，并沿用同一个会话检查点。"""
-    name,base_url,api_key,tavily_key=app_state.assistant_settings.read(user_id)
-    if not name and not tavily_key:
-        yield app_state.workflow
+def chat_model(app_state,settings):
+    """为本轮选择账号模型并管理它的 HTTP 客户端。"""
+    name,base_url,api_key,_=settings
+    if not name:
+        yield app_state.default_model
         return
+    with httpx.Client(trust_env=False,event_hooks={"request":[pin_public_request]}) as client:
+        yield account_model(name,base_url,api_key,client)
 
-    connection=httpx.Client(trust_env=False,event_hooks={"request":[pin_public_request]}) if name else nullcontext()
-    with connection as client:
-        model=account_model(name,base_url,api_key,client) if name else app_state.default_model
-        tools=[create_knowledge_search(app_state.knowledge,model=model)]
-        key=tavily_key or app_state.tavily_key
-        if key:
-            tools.append(create_web_search(key))
-        yield build_workflow(
-            tools=tools,
-            research_tool_names=[tool.name for tool in tools],
-            checkpointer=app_state.checkpointer,
-            memory=app_state.memory,
-            model=model,
-        )
+
+def chat_workflow(app_state,settings,model):
+    """在现有检查点上应用账号的模型和搜索配置。"""
+    name,_,_,tavily_key=settings
+    if not name and not tavily_key:
+        return app_state.workflow
+    tools=[create_knowledge_search(app_state.knowledge,model=model)]
+    key=tavily_key or app_state.tavily_key
+    if key:
+        tools.append(create_web_search(key))
+    return build_workflow(
+        tools=tools,
+        research_tool_names=[tool.name for tool in tools],
+        checkpointer=app_state.checkpointer,
+        memory=app_state.memory,
+        model=model,
+    )
 
 
 def chat_user_id(user_id:UserId,x_chat_account:Annotated[str|None,Header()]=None)->str:
@@ -244,7 +269,7 @@ def chat_user_id(user_id:UserId,x_chat_account:Annotated[str|None,Header()]=None
 ChatUserId=Annotated[str,Depends(chat_user_id)]
 
 
-@app.post("/api/chat",response_model=ChatOutput)
+@app.post("/api/chat",response_model=ChatOutput,response_model_exclude_unset=True)
 def chat(body:ChatInput,request:Request,user_id:ChatUserId)->ChatOutput:
     """恢复会话，加载用户偏好并执行一轮查询。"""
     thread_id=body.thread_id or uuid4()
@@ -271,6 +296,79 @@ def chat_title(messages)->str:
     return " ".join(first.text.split())[:80] if first is not None else "会话"
 
 
+def save_chat_title(app_state, thread_key: str, messages) -> None:
+    with app_state.checkpointer.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO chat_threads(thread_id,title) VALUES(?,?)
+            ON CONFLICT(thread_id) DO UPDATE SET title=excluded.title
+            WHERE chat_threads.title IS NULL
+        """, (thread_key, chat_title(messages)))
+
+
+def save_todo_chat_messages(app_state, config: dict, messages: list) -> None:
+    # Append to ordinary conversation history without scheduling any model nodes.
+    app_state.workflow.update_state(config, {"messages": messages}, as_node="simple")
+    if isinstance(messages[0], HumanMessage):
+        history = app_state.workflow.get_state(config).values["messages"]
+        save_chat_title(app_state, config["configurable"]["thread_id"], history)
+
+
+def todo_followup(app_state, config: dict) -> list:
+    messages = app_state.workflow.get_state(config).values.get("messages", [])
+    start = len(messages)
+    while start >= 2 and (
+        isinstance(messages[start - 2], HumanMessage)
+        and isinstance(messages[start - 1], AIMessage)
+        and messages[start - 1].additional_kwargs.get("todo_clarification")
+    ):
+        start -= 2
+    return messages[start:]
+
+
+def handle_todo_intake(app_state, model, message: HumanMessage, config: dict) -> dict | None:
+    followup = todo_followup(app_state, config)
+    if not followup and not TODO_KEYWORDS.search(message.text):
+        return None
+    intake = read_todo_intent(model, message, followup)
+    if intake.intent == "ordinary":
+        return None
+
+    todo = None
+    question = intake.question or "请告诉我这条待办的标题，并确认你要安排的日期或时间。"
+    if intake.intent == "create":
+        try:
+            todo = prepare_todo(intake)
+        except (ValueError, OverflowError):
+            if not intake.title or not intake.title.strip():
+                question = "你想记录什么待办？"
+    if todo is None:
+        reply = AIMessage(content=question, additional_kwargs={"todo_clarification": True})
+        save_todo_chat_messages(app_state, config, [message, reply])
+        return {"answer": question}
+
+    thread_key = config["configurable"]["thread_id"]
+    if pending_todo_confirmation(app_state.todo_workflow, thread_key) is not None:
+        raise HTTPException(409, detail={"message": "请先处理本会话中待确认的待办。"})
+    question = "请确认是否创建这条待办。"
+    save_todo_chat_messages(app_state, config, [message, AIMessage(content=question)])
+    pending = start_todo_confirmation(app_state.todo_workflow, thread_key, todo)
+    return {"answer": question, "todo_confirmation": pending}
+
+
+def handle_todo_decision(app_state, user_id: str, config: dict, decision: TodoDecision) -> dict:
+    thread_key = config["configurable"]["thread_id"]
+    pending = pending_todo_confirmation(app_state.todo_workflow, thread_key)
+    if pending is None or pending.request_id != decision.request_id:
+        raise HTTPException(409, detail={"message": "待办确认不存在或已处理。"})
+    try:
+        created = resume_todo_confirmation(app_state.todo_workflow, thread_key, user_id, decision)
+    except ValueError as error:
+        raise HTTPException(409, detail={"message": "待办确认已处理。"}) from error
+    answer = f"已创建待办：{pending.todo.title}" if created else "已取消创建待办。"
+    save_todo_chat_messages(app_state, config, [AIMessage(content=answer, id=decision.request_id)])
+    return {"answer": answer, "todo_created": True} if created else {"answer": answer}
+
+
 def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,candidate_chunks:list[str]|None=None,activity:Callable[[dict],None]|None=None,reply_delta:Callable[[str],None]|None=None)->ChatOutput:
     """执行带有会话隔离和追踪的一轮对话。"""
     thread_key=json.dumps([user_id,str(thread_id)],ensure_ascii=False)
@@ -283,32 +381,39 @@ def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,candida
     with observed_turn() as span:
         trace_id=f"{span.get_span_context().trace_id:032x}"
         try:
-            with claim_chat_thread(request.app.state,thread_key), chat_workflow(request.app.state,user_id) as workflow:
-                memories=request.app.state.memory.read(user_id)
-                context={"preferences":memories,"user_id":user_id,"thread_id":str(thread_id)}
-                if candidate_chunks is not None:
-                    context["candidate_chunks"]=candidate_chunks
-                if activity is not None:
-                    records={}
+            app_state=request.app.state
+            config={"configurable":{"thread_id":thread_key}}
+            with claim_chat_thread(app_state,thread_key):
+                if body.todo_decision is not None:
+                    result=handle_todo_decision(app_state,user_id,config,body.todo_decision)
+                    return ChatOutput(thread_id=thread_id,trace_id=trace_id,**result)
 
-                    def record(event:dict)->None:
-                        """保存工具的最新状态并转发真实活动。"""
-                        records[event["id"]]={**records.get(event["id"],{}),**event}
-                        activity(event)
+                message=HumanMessage(content=content,id=str(uuid4()))
+                settings=app_state.assistant_settings.read(user_id)
+                with chat_model(app_state,settings) as model:
+                    result=handle_todo_intake(app_state,model,message,config)
+                    if result is not None:
+                        return ChatOutput(thread_id=thread_id,trace_id=trace_id,**result)
 
-                    context["activity"]=record
-                    context["activity_records"]=records
-                if reply_delta is not None:
-                    context["reply_delta"]=reply_delta
-                inputs={"messages":[HumanMessage(content=content,id=str(uuid4()))]}
-                config={"configurable":{"thread_id":thread_key}}
-                res=workflow.invoke(inputs,config=config,context=context)
-                with request.app.state.checkpointer.cursor() as cursor:
-                    cursor.execute("""
-                        INSERT INTO chat_threads(thread_id,title) VALUES(?,?)
-                        ON CONFLICT(thread_id) DO UPDATE SET title=excluded.title
-                        WHERE chat_threads.title IS NULL
-                    """,(thread_key,chat_title(res["messages"])))
+                    workflow=chat_workflow(app_state,settings,model)
+                    memories=app_state.memory.read(user_id)
+                    context={"preferences":memories,"user_id":user_id,"thread_id":str(thread_id)}
+                    if candidate_chunks is not None:
+                        context["candidate_chunks"]=candidate_chunks
+                    if activity is not None:
+                        records={}
+
+                        def record(event:dict)->None:
+                            """保存工具的最新状态并转发真实活动。"""
+                            records[event["id"]]={**records.get(event["id"],{}),**event}
+                            activity(event)
+
+                        context["activity"]=record
+                        context["activity_records"]=records
+                    if reply_delta is not None:
+                        context["reply_delta"]=reply_delta
+                    res=workflow.invoke({"messages":[message]},config=config,context=context)
+                    save_chat_title(app_state,thread_key,res["messages"])
             return ChatOutput(answer=res["messages"][-1].text,thread_id=thread_id,trace_id=trace_id)
         except HTTPException:
             raise
@@ -325,6 +430,9 @@ def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,candida
 def stream_chat(body:ChatInput,request:Request,user_id:ChatUserId)->StreamingResponse:
     """通过 NDJSON 实时发送执行活动和经复核的回复。"""
     thread_id=body.thread_id or uuid4()
+
+    # An explicit decision has no model stream. Resolve conflicts before sending HTTP 200.
+    decision_result=run_chat(body,request,user_id,thread_id) if body.todo_decision else None
 
     async def events():
         """从队列发送本轮的执行活动、回复增量和结束事件。"""
@@ -350,15 +458,25 @@ def stream_chat(body:ChatInput,request:Request,user_id:ChatUserId)->StreamingRes
                 publish({"type":"delta","text":text})
 
             try:
-                res=run_chat(
+                res=decision_result or run_chat(
                     body,request,user_id,thread_id,candidate_chunks=chunks,
                     activity=lambda event: publish({"type":"activity",**event}),
                     reply_delta=reply_delta,
                 )
+                if res.todo_confirmation is not None:
+                    publish({
+                        "type":"todo_confirmation",
+                        "thread_id":str(res.thread_id),
+                        **res.todo_confirmation.model_dump(),
+                    })
+                    return
                 if not sent_delta:
                     for text in chunks if "".join(chunks) == res.answer else [res.answer]:
                         reply_delta(text)
-                publish({"type":"done","trace_id":res.trace_id})
+                terminal={"type":"done","trace_id":res.trace_id}
+                if res.todo_created:
+                    terminal["todo_created"]=True
+                publish(terminal)
             except HTTPException as error:
                 publish({"type":"error",**error.detail})
             finally:
@@ -423,6 +541,12 @@ def archive_chat_thread(thread_id:UUID,body:ChatThreadUpdate,request:Request,use
     return Response(status_code=204)
 
 
+@app.get("/api/chat/{thread_id}/todo-confirmation")
+def get_todo_confirmation(thread_id:UUID,request:Request,user_id:ChatUserId)->TodoConfirmation|None:
+    thread_key=json.dumps([user_id,str(thread_id)],ensure_ascii=False)
+    return pending_todo_confirmation(request.app.state.todo_workflow,thread_key)
+
+
 @app.get("/api/chat/{thread_id}")
 def chat_history(thread_id:UUID,request:Request,user_id:ChatUserId)->list[dict]:
     """读取当前用户指定会话中的用户消息和已保存回复。"""
@@ -449,6 +573,7 @@ def delete_chat_thread(thread_id:UUID,request:Request,user_id:ChatUserId)->Respo
     """删除当前用户指定会话的历史记录。"""
     thread_key=json.dumps([user_id,str(thread_id)],ensure_ascii=False)
     with claim_chat_thread(request.app.state,thread_key):
+        request.app.state.checkpointer.delete_thread(todo_config(thread_key)["configurable"]["thread_id"])
         request.app.state.checkpointer.delete_thread(thread_key)
         with request.app.state.checkpointer.cursor() as cursor:
             cursor.execute("DELETE FROM chat_threads WHERE thread_id=?",(thread_key,))
