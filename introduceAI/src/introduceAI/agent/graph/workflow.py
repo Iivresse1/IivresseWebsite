@@ -4,7 +4,7 @@ import logging
 
 from collections.abc import Callable, Iterable, Sequence
 
-from typing import Annotated, NotRequired, TypedDict
+from typing import Annotated, NamedTuple, NotRequired, TypedDict
 
 
 from langchain_core.messages import HumanMessage, SystemMessage, message_chunk_to_message
@@ -17,13 +17,20 @@ from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 
 from agent.core.llm import create_model
-from agent.core.react import React, web_sources
+from agent.core.react import LoopResult, React
 from agent.core.supervisor import TODO_LISTS, Supervisor
 from agent.core.tool_registry import ToolRegistry
 from agent.core.verifier import Verifier
+from agent.graph.workflow_telemetry import (
+    ReviewOutcome,
+    observe_dispatch,
+    observe_execution,
+    observe_verification,
+)
+from agent.model_telemetry import observe_model_call
 from agent.prompt.prompt import PRIMARY_PROMPT, RESEARCH_PROMPT
-from agent.observability import decisions, judges, observed_span, record_llm_usage
 from agent.memory.memory import Memory
+from tools.web_search_tools import WEB_SEARCH_TOOL, web_sources
 
 logger=logging.getLogger(__name__)
 
@@ -59,6 +66,12 @@ class AgentState(AgentInput,total=False):
     approved:bool
 
 
+class Verification(NamedTuple):
+    outcome: ReviewOutcome
+    update: AgentState
+    reply: AIMessage | None = None
+
+
 def build_workflow(tools:Iterable[BaseTool],
                    research_tool_names:Sequence[str],
                    checkpointer:BaseCheckpointSaver,
@@ -87,36 +100,33 @@ def build_workflow(tools:Iterable[BaseTool],
         messages=[prompt,*messages_with_preferences(state,runtime)]
         chunks=runtime.context.get("candidate_chunks") if runtime.context else None
         publish=runtime.context.get("reply_delta") if runtime.context else None
-        with observed_span("llm.call",attributes={"role":"simple"}) as span:
+        def reply_to_user() -> AIMessage:
             if chunks is None:
-                reply=model.invoke(messages)
-            else:
-                reply_chunk=None
-                for chunk in model.stream(messages):
-                    if chunk.text:
-                        chunks.append(chunk.text)
-                        if publish:
-                            publish(chunk.text)
-                    reply_chunk=chunk if reply_chunk is None else reply_chunk+chunk
-                if reply_chunk is None:
-                    raise RuntimeError("模型未返回回复")
-                reply=message_chunk_to_message(reply_chunk)
-            record_llm_usage(span,"simple",reply)
-        return {"messages":[reply]}
+                return model.invoke(messages)
+
+            reply_chunk = None
+            for chunk in model.stream(messages):
+                if chunk.text:
+                    chunks.append(chunk.text)
+                    if publish:
+                        publish(chunk.text)
+                reply_chunk = chunk if reply_chunk is None else reply_chunk + chunk
+            if reply_chunk is None:
+                raise RuntimeError("模型未返回回复")
+            return message_chunk_to_message(reply_chunk)
+
+        return {"messages": [observe_model_call("simple", reply_to_user)]}
 
 
     def dispatch(state: AgentState,runtime:Runtime[AgentContext]) -> AgentState:
 
         """根据当前请求和复核反馈选择执行者与任务清单。"""
 
-        with observed_span("agent.dispatch",
-                           attributes={"retry_count":state["retry_count"]})as span:
-            
-            res=supervisor.dispatch(messages_with_preferences(state,runtime),state["review_feedback"])
-            attributes={"executor":res.executor,"todo_list":res.todo_list}
-            span.set_attributes(attributes)
-            decisions.add(1,attributes)
-            return {"agent":res.executor,"todo_list":res.todo_list}
+        result = observe_dispatch(
+            lambda: supervisor.dispatch(messages_with_preferences(state, runtime), state["review_feedback"]),
+            state["retry_count"],
+        )
+        return {"agent": result.executor, "todo_list": result.todo_list}
 
     def choose_agent(state:AgentState)-> str:
 
@@ -139,99 +149,78 @@ def build_workflow(tools:Iterable[BaseTool],
             messages[-1],
         ]
 
-    def execute(state: AgentState,runtime:Runtime[AgentContext]) -> AgentState:
-
-        """运行选中的 Agent 并保存候选回复和工具回执。"""
-        
+    def run_executor(state: AgentState, runtime: Runtime[AgentContext]) -> LoopResult:
         agent = primary if state["agent"] == "primary" else research
-        with observed_span("agent.execute",
-                           attributes={"executor":state["agent"],"retry_count":state["retry_count"]}) as span:
-            res=agent.run(
-                messages_with_preferences(state,runtime),
+        context = runtime.context or {}
+        return agent.run(
+            messages_with_preferences(state, runtime),
+            TODO_LISTS[state["todo_list"]],
+            state["review_feedback"],
+            candidate_chunks=context.get("candidate_chunks"),
+            activity=context.get("activity"),
+        )
+
+    def execute(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
+        result = observe_execution(
+            lambda: run_executor(state, runtime), state["agent"], state["retry_count"],
+        )
+        return {"candidate_reply": result["candidate"], "tool_results": result["tool_results"]}
+
+    def review_candidate(state: AgentState, runtime: Runtime[AgentContext]) -> Verification:
+        candidate = state["candidate_reply"]
+        if candidate is None:
+            raise RuntimeError("复核节点缺少候选回复")
+
+        action = state["todo_list"] == "action"
+        results = state["tool_results"]
+        cleared: AgentState = {"candidate_reply": None, "tool_results": [], "review_feedback": ""}
+        if not action and candidate.text.strip():
+            searches = [result for result in results if result.name == WEB_SEARCH_TOOL]
+            if searches and all(result.status == "success" for result in searches):
+                return Verification("skip_after_web_search", {**cleared, "approved": True}, candidate)
+
+        try:
+            judge = verifier.verify(
+                messages_with_preferences(state, runtime),
                 TODO_LISTS[state["todo_list"]],
-                state["review_feedback"],
-                candidate_chunks=runtime.context.get("candidate_chunks") if runtime.context else None,
-                activity=runtime.context.get("activity") if runtime.context else None,
+                {"candidate": candidate, "tool_results": results},
             )
-            span.set_attribute("tool_result_count",len(res["tool_results"]))
-            return {
-                "candidate_reply":res["candidate"],
-                "tool_results":res["tool_results"],
-            }
-
-    def verify(state:AgentState,runtime:Runtime[AgentContext])-> dict:
-
-        """复核候选回复并记录通过、重试或终止。"""
-
-        attributes={"executor":state["agent"],"todo_list":state["todo_list"]}
-        with observed_span("agent.verify",
-                           attributes={**attributes,"retry_count":state["retry_count"]}) as span:
-            candidate_reply=state["candidate_reply"]
-
-            if candidate_reply is None:
-                raise RuntimeError("复核节点缺少候选回复")
-
-            action=state["todo_list"] == "action"
-            reset={"candidate_reply":None,"tool_results":[]}
-            if not action and candidate_reply.text.strip() and any(
-                result.name == "web_search_tool" for result in state["tool_results"]
-            ):
-                span.set_attribute("outcome","read_only_answer")
-                return {**reset,"messages":[finish_reply(candidate_reply,runtime)],
-                        "review_feedback":"","approved":True}
-            try:
-                judge=verifier.verify(messages_with_preferences(state,runtime),
-                                      TODO_LISTS[state["todo_list"]],
-                                      {"candidate":candidate_reply,"tool_results":state["tool_results"]})
-            except Exception:
-                if action:
-                    raise
-                logger.warning("查询回复的复核不可用，请查看 agent.verify span")
-                judge=None
-            if judge is None:
-                return {"candidate_reply":None,"tool_results":[],
-                        "messages":[finish_reply(candidate_reply,runtime)],"review_feedback":""}
-            span.set_attribute("approved",judge.approved)
-            retry=action and not judge.approved and state["retry_count"] < 1
-            if judge.approved:
-                outcome="approved"
-            elif retry:
-                outcome="retry"
-            else:
-                outcome="exhausted"
-            span.set_attribute("outcome",outcome)
-            judges.add(1,{**attributes,"outcome":outcome})
-            if not judge.approved:
-                span.add_event("agent.bad_case",{"source":"verifier","outcome":outcome})
-
-            if judge.approved:
-                return {**reset, "messages": [finish_reply(candidate_reply,runtime)],
-                        "review_feedback": "","approved":True}
-
-            feedback=judge.feedback or "候选回复未满足本轮要求。"
-            if retry:
-                return {
-                    "review_feedback": feedback,
-                    "retry_count": state["retry_count"] + 1,
-                }
-
-            answer=judge.revised_answer.strip()
+        except Exception:
             if action:
-                answer="未能确认操作已完成。"+feedback
-            elif not answer:
-                sources=list(dict.fromkeys(
-                    source["url"] for result in state["tool_results"]
-                    for source in web_sources(result.content)
-                ))
-                answer="目前找到的资料不足以确认你要求的细节。"
-                if sources:
-                    answer+=" 可核对的来源：\n"+"\n".join(f"- <{url}>" for url in sources[:5])
-                answer+="\n\n"+feedback
-            return {
-                **reset,
-                "messages": [finish_reply(AIMessage(content=answer),runtime)],
-                "review_feedback": "",
-            }
+                raise
+            logger.warning("查询回复的复核不可用，请查看 agent.verify span")
+            return Verification("unavailable", cleared, candidate)
+
+        if judge.approved:
+            return Verification("approved", {**cleared, "approved": True}, candidate)
+
+        feedback = judge.feedback or "候选回复未满足本轮要求。"
+        if action and state["retry_count"] < 1:
+            return Verification("retry", {
+                "review_feedback": feedback,
+                "retry_count": state["retry_count"] + 1,
+            })
+
+        answer = judge.revised_answer.strip()
+        if action:
+            answer = "未能确认操作已完成。" + feedback
+        elif not answer:
+            sources = list(dict.fromkeys(
+                source["url"] for result in results for source in web_sources(result.content)
+            ))
+            answer = "目前找到的资料不足以确认你要求的细节。"
+            if sources:
+                answer += " 可核对的来源：\n" + "\n".join(f"- <{url}>" for url in sources[:5])
+            answer += "\n\n" + feedback
+        return Verification("exhausted", cleared, AIMessage(content=answer))
+
+    def verify(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
+        with observe_verification(state["agent"], state["todo_list"], state["retry_count"]) as record:
+            outcome, update, reply = review_candidate(state, runtime)
+            record(outcome)
+            if reply is not None:
+                update["messages"] = [finish_reply(reply, runtime)]
+            return update
 
     def finish_reply(reply:AIMessage,runtime:Runtime[AgentContext])->AIMessage:
         """发送确认后的正文，并随消息保存实际工具记录。"""
