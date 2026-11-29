@@ -7,11 +7,13 @@ from agent.observability import observed_span
 from tools.web_search_tools import WEB_SEARCH_TOOL, web_sources
 
 
-SEARCH_TOOLS = (WEB_SEARCH_TOOL, "project_search")
+PROJECT_SEARCH_TOOL = "project_search"
+SEARCH_TOOLS: tuple[str, str] = (WEB_SEARCH_TOOL, PROJECT_SEARCH_TOOL)
 TOOL_CALL_LIMIT = 4
 
 
 def enforce_tool_budget(prompt: str):
+    """预算提示与 ToolCallLimitMiddleware 共用同一个限额常量，避免两处各自计数。"""
     @wrap_model_call
     def apply_budget(request, handler):
         if sum(isinstance(message, ToolMessage) for message in request.messages) >= TOOL_CALL_LIMIT:

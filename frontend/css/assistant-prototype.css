@@ -1,7 +1,15 @@
 /* Preview styles layered over the site's existing navigation and composer. */
 :root {
-  --assistant-surface: color-mix(in srgb, var(--mist) 45%, var(--paper));
-  --assistant-line: color-mix(in srgb, var(--green) 24%, var(--mist));
+  /* Static fallbacks keep the pale-green surfaces readable without color-mix support. */
+  --assistant-surface: #ecefe8;
+  --assistant-line: #cdddcf;
+}
+
+@supports (background: color-mix(in srgb, red 45%, blue)) {
+  :root {
+    --assistant-surface: color-mix(in srgb, var(--mist) 45%, var(--paper));
+    --assistant-line: color-mix(in srgb, var(--green) 24%, var(--mist));
+  }
 }
 
 .assistant-panel {
@@ -36,8 +44,13 @@
 }
 
 .assistant-sidebar button:hover {
-  background: color-mix(in srgb, var(--mist) 65%, var(--assistant-surface));
-  color: var(--forest);
+  background: var(--mist);
+}
+
+@supports (background: color-mix(in srgb, red 65%, blue)) {
+  .assistant-sidebar button:hover {
+    background: color-mix(in srgb, var(--mist) 65%, var(--assistant-surface));
+  }
 }
 
 .assistant-settings-trigger {
@@ -72,26 +85,22 @@
 }
 
 @media (max-width: 640px) {
-  .assistant-empty { inline-size: min(100%, 18rem); }
+  .assistant-empty,
   .prototype-prompt { inline-size: 100%; }
 }
 
-.assistant-messages .helper-message-user { transform-origin: right bottom; }
-.assistant-messages .helper-message-user.is-sent {
-  transition: transform 150ms var(--ease);
-}
-@starting-style {
-  .assistant-messages .helper-message-user.is-sent {
-    transform: scale(1.02, .97);
-  }
+.assistant-threads .assistant-thread-link:not(:first-child) {
+  border-top: 1px solid var(--assistant-line);
+  border-radius: 0;
 }
 
-.assistant-messages .prototype-reply-block {
-  transition: opacity 180ms var(--ease);
-}
-@starting-style {
-  .assistant-messages .prototype-reply-block { opacity: 0; }
-}
+/* Send deformation and reply fade run by toggling classes, so they work
+   wherever transitions are supported instead of only with @starting-style. */
+.assistant-messages .helper-message-user { transition: transform 150ms var(--ease); }
+.assistant-messages .helper-message-user.is-sent { transform: scale(1.02, .97); }
+
+.prototype-reply-block { transition: opacity 180ms var(--ease); }
+.prototype-reply-block.is-hidden { opacity: 0; }
 
 .assistant-settings-dialog {
   border-color: var(--assistant-line);
@@ -131,7 +140,13 @@
   padding: .75rem;
   border: 1px solid var(--assistant-line);
   border-radius: 5px;
-  background: color-mix(in srgb, var(--assistant-surface) 50%, white);
+  background: var(--paper);
+}
+
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .assistant-settings-dialog fieldset {
+    background: color-mix(in srgb, var(--assistant-surface) 50%, white);
+  }
 }
 
 .assistant-settings-dialog legend { padding-inline: .35rem; color: var(--forest); }
@@ -150,7 +165,7 @@
 .assistant-settings-dialog .settings-save:hover { background: var(--nav-hover); }
 
 @media (prefers-reduced-motion: reduce) {
-  @starting-style {
-    .assistant-messages .helper-message-user.is-sent { transform: none; }
-  }
+  .assistant-messages .helper-message-user { transition: none; }
+  .assistant-messages .helper-message-user.is-sent { transform: none; }
+  .prototype-reply-block { transition: none; }
 }

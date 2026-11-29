@@ -22,7 +22,8 @@ meter=metrics.get_meter("introduceai")#
 turn_count=meter.create_counter("introduce.turns")
 turn_duration=meter.create_histogram("introduceai.turn.duration", unit="s")#
 decisions=meter.create_counter("introduceai.decisions")#
-judges=meter.create_counter("introduceai.judges")#
+judges=meter.create_counter("introduceai.judges")
+executions=meter.create_counter("introduceai.executions")
 tokens=meter.create_counter("introduceai.llm_tokens",unit="{token}")#
 llm_cost = meter.create_counter("introduceai.llm.cost.estimated", unit="{USD}")
 llm_calls = meter.create_counter("introduceai.llm.calls")#

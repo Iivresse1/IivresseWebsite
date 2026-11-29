@@ -7,6 +7,7 @@
 - 保留绿色三栏顶栏：livresse 品牌按钮、居中的 Home / Skills / Experiences / 助手 / 休闲、Sign in / Sign up。
 - Project 导航内容：Yuan计划、Meo Agent、UI Collect Skills，并收纳进按需打开的侧栏。
 - 主区保留原站正文，并提供助手、休闲丶计划导航视图。
+- `assistant-prototype.html` 是独立的助手交互原型页：用于验证聊天气泡动效、「试发」按钮、会话侧栏和设置弹窗，导航模型为 Home / ASSISTANT / PLAN / GAME，不代表正式站点导航。
 
 ## 内容来源
 
@@ -23,10 +24,13 @@
     ├── index.html
     ├── assets/
     ├── css/
-    │   └── style.css
+    │   ├── style.css
+    │   └── assistant-prototype.css
     ├── js/
     │   ├── api.js
-    │   └── app.js
+    │   ├── app.js
+    │   └── assistant-prototype.js
+    ├── assistant-prototype.html
     └── README.md
 ```
 
@@ -53,8 +57,9 @@ uv run --python 3.13 uvicorn service.demo:app --host 127.0.0.1 --port 8000 --wor
 | 注册 | `POST /api/auth/register` | `{username, email, code, password}` |
 | 登录 | `POST /api/auth/login` | `{username, password}` |
 | 退出 | `POST /api/auth/logout` | 浏览器自动携带会话 Cookie |
-| 流式聊天 | `POST /api/chat/stream` | 发送 `{message, thread_id}`，首条用 `null`。接收逐行 JSON 事件 `start`、`delta`、`done` 或 `error` |
+| 流式聊天 | `POST /api/chat/stream` | 发送 `{message, thread_id}`（带 `todo_decision` 时只发送会话与决策），首条 `thread_id` 用 `null`。接收逐行 JSON 事件 `start`、`activity`、`delta`、`todo_confirmation`、`done` 或 `error` |
 | 会话记录 | `GET /api/chat/{thread_id}` | 返回登录用户的消息列表 |
+| 待办确认状态 | `GET /api/chat/{thread_id}/todo-confirmation` | 返回当前待确认的待办预览；无待确认时返回 `null`，会话正在回复时返回 `409` |
 | 今日计划 | `GET /api/todos/today` | 返回今日、未排期和逾期待办 |
 | 编辑待办 | `POST /api/todos`、`PATCH /api/todos/{todo_id}`、`DELETE /api/todos/{todo_id}` | 新增、编辑、切换完成状态和删除 |
 
@@ -69,6 +74,7 @@ uv run --python 3.13 uvicorn service.demo:app --host 127.0.0.1 --port 8000 --wor
 - 悬浮助手沿用 `selfWebPage/HelperIcon` 的黑色像素角色与浅色眼睛，在助手、休闲页面隐藏。
 - 悬浮球收起时支持鼠标与触屏拖动。点击后，输入框从球心伸出并展开，优先落在球的正下方，空间不足时换到上方并避开屏幕边缘。展开期间悬浮球锁定。发送后，消息以气泡显示，长内容可滚动。
 - 聊天支持 Enter 发送、Shift + Enter 换行。点击助手外部、再次点击悬浮球或按 Esc 会同时收起输入框和气泡。收起后请求继续执行，重新打开可查看答复。
+- 助手识别新增待办后展示「确认」「取消」卡片，确认或取消前锁定输入。刷新后打开同一会话会自动取回待确认状态；待办保存成功后计划列表刷新。
 - 「计划」位于「助手」右侧。窄屏导航使用紧凑间距，空间不足时可横向拖动查看其余选项。
 - 顶栏的 Sign in 和 Sign up 分别打开登录和注册表单。两种表单都在居中弹窗中展示，支持键盘操作和逐项校验。
 

@@ -21,6 +21,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from agent.graph.todo_confirmation import (
+    TODO_ALREADY_HANDLED,
     TODO_KEYWORDS,
     TodoConfirmation,
     TodoDecision,
@@ -290,6 +291,11 @@ def claim_chat_thread(app_state,thread_key:str):
             app_state.active_threads.remove(thread_key)
 
 
+def todo_thread_config(thread_key: str) -> dict:
+    """构造聊天主会话配置，供待办确认流程复用。"""
+    return {"configurable": {"thread_id": thread_key}}
+
+
 def chat_title(messages)->str:
     """从首条用户消息生成会话列表标题。"""
     first=next((item for item in messages if isinstance(item,HumanMessage)),None)
@@ -370,11 +376,11 @@ def handle_todo_decision(app_state, user_id: str, config: dict, decision: TodoDe
     thread_key = config["configurable"]["thread_id"]
     history = app_state.workflow.get_state(config).values.get("messages", [])
     if any(message.id == decision.request_id for message in history):
-        raise HTTPException(409, detail={"message": "待办确认不存在或已处理。"})
+        raise HTTPException(409, detail={"message": TODO_ALREADY_HANDLED})
     try:
         todo = resume_todo_confirmation(app_state.todo_workflow, thread_key, user_id, decision)
     except ValueError as error:
-        raise HTTPException(409, detail={"message": "待办确认已处理。"}) from error
+        raise HTTPException(409, detail={"message": TODO_ALREADY_HANDLED}) from error
     created = decision.decision == "approve"
     answer = f"已创建待办：{todo.title}" if created else "已取消创建待办。"
     messages = missing_todo_intake(app_state, thread_key, decision.request_id, history)
@@ -561,7 +567,7 @@ def get_todo_confirmation(thread_id:UUID,request:Request,user_id:ChatUserId)->To
     with claim_chat_thread(app_state,thread_key):
         pending=pending_todo_confirmation(app_state.todo_workflow,thread_key)
         if pending is not None:
-            config={"configurable":{"thread_id":thread_key}}
+            config=todo_thread_config(thread_key)
             history=app_state.workflow.get_state(config).values.get("messages",[])
             messages=missing_todo_intake(app_state,thread_key,pending.request_id,history)
             if messages:
@@ -577,8 +583,6 @@ def chat_history(thread_id:UUID,request:Request,user_id:ChatUserId)->list[dict]:
     history=[]
     for message in state.values.get("messages",[]):
         if not isinstance(message,(HumanMessage,AIMessage)):
-            continue
-        if isinstance(message,AIMessage) and message.content == "请确认是否创建这条待办。":
             continue
         item={"role":"user" if isinstance(message,HumanMessage) else "assistant","text":message.text}
         if isinstance(message,AIMessage) and message.additional_kwargs.get("tool_activity"):

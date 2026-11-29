@@ -14,7 +14,7 @@ const imagePreview = form.querySelector('[data-chat-image-preview]');
 const markdown = window.markdownit();
 const conversations = [];
 let active = null;
-let pending = false;
+let isReplying = false;
 let attachmentUrl = '';
 
 const replyBlocks = [
@@ -45,8 +45,8 @@ function renderThreads() {
 }
 
 function updateComposer() {
-  send.disabled = pending || (!input.value.trim() && !attachmentUrl);
-  status.textContent = pending ? '助手正在回复…' : '';
+  send.disabled = isReplying || (!input.value.trim() && !attachmentUrl);
+  status.textContent = isReplying ? '助手正在回复…' : '';
 }
 
 function clearAttachment() {
@@ -94,10 +94,16 @@ function addMessage(conversation, role, text = '', picture = '') {
   return body;
 }
 
+function releaseUserBubble(userMessage) {
+  // The scale-down settles on the next frame, which also gives the
+  // transition time to run in browsers without @starting-style.
+  requestAnimationFrame(() => userMessage.classList.remove('is-sent'));
+}
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const text = input.value.trim();
-  if (pending || (!text && !attachmentUrl)) return;
+  if (isReplying || (!text && !attachmentUrl)) return;
 
   const conversation = active ?? { title: text || '图片会话', messages: [] };
   if (!active) conversations.unshift(conversation);
@@ -108,12 +114,12 @@ form.addEventListener('submit', async (event) => {
   messages.hidden = false;
   empty.hidden = true;
   const userMessage = addMessage(conversation, 'user', text, picture).parentElement;
-  setTimeout(() => userMessage.classList.remove('is-sent'), 180);
+  releaseUserBubble(userMessage);
   const reply = addMessage(conversation, 'assistant');
   reply.parentElement.hidden = true;
   input.value = '';
   clearAttachment();
-  pending = true;
+  isReplying = true;
   renderThreads();
   updateComposer();
   input.focus();
@@ -125,13 +131,13 @@ form.addEventListener('submit', async (event) => {
     const template = document.createElement('template');
     template.innerHTML = markdown.render(block);
     const section = template.content.firstElementChild;
-    section.classList.add('prototype-reply-block');
+    section.classList.add('prototype-reply-block', 'is-hidden');
     reply.parentElement.hidden = false;
     reply.append(section);
-    setTimeout(() => section.classList.remove('prototype-reply-block'), 200);
+    requestAnimationFrame(() => section.classList.remove('is-hidden'));
     if (active === conversation && followReply) messages.scrollTop = messages.scrollHeight;
   }
-  pending = false;
+  isReplying = false;
   updateComposer();
 });
 
@@ -184,8 +190,9 @@ const fields = settingsForm.elements;
 const customFields = dialog.querySelector('[data-settings-model-fields]');
 const defaultModel = dialog.querySelector('[data-settings-model-default]');
 const settingsStatus = dialog.querySelector('[data-settings-status]');
-const clearSearch = dialog.querySelector('[data-settings-clear-search]');
-let settings = { custom: false, model: '', url: '', hasModelKey: false, hasSearchKey: false };
+const clearSearchKeyToggle = dialog.querySelector('[data-settings-clear-search]');
+const emptySettings = { useCustomModel: false, modelName: '', baseUrl: '', hasModelKey: false, hasSearchKey: false };
+let settings = { ...emptySettings };
 
 function updateModelFields() {
   const enabled = fields.custom_model.checked;
@@ -197,13 +204,13 @@ function updateModelFields() {
 
 function showSettings() {
   settingsForm.reset();
-  fields.custom_model.checked = settings.custom;
-  fields.model.value = settings.model;
-  fields.base_url.value = settings.url;
+  fields.custom_model.checked = settings.useCustomModel;
+  fields.model.value = settings.modelName;
+  fields.base_url.value = settings.baseUrl;
   fields.api_key.placeholder = settings.hasModelKey ? '已保存，留空保留' : '';
   fields.tavily_key.placeholder = settings.hasSearchKey ? '已保存，留空保留' : '';
   fields.tavily_key.disabled = false;
-  clearSearch.hidden = !settings.hasSearchKey;
+  clearSearchKeyToggle.hidden = !settings.hasSearchKey;
   updateModelFields();
 }
 
@@ -220,12 +227,12 @@ fields.clear_tavily.addEventListener('change', () => {
 });
 settingsForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  const custom = fields.custom_model.checked;
+  const useCustomModel = fields.custom_model.checked;
   settings = {
-    custom,
-    model: custom ? fields.model.value.trim() : '',
-    url: custom ? fields.base_url.value.trim() : '',
-    hasModelKey: custom && (Boolean(fields.api_key.value) || settings.hasModelKey),
+    useCustomModel,
+    modelName: useCustomModel ? fields.model.value.trim() : '',
+    baseUrl: useCustomModel ? fields.base_url.value.trim() : '',
+    hasModelKey: useCustomModel && (Boolean(fields.api_key.value) || settings.hasModelKey),
     hasSearchKey: !fields.clear_tavily.checked && (Boolean(fields.tavily_key.value) || settings.hasSearchKey)
   };
   showSettings();
