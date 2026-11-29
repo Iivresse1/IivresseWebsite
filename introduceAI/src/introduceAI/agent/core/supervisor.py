@@ -5,7 +5,7 @@ from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
 
-from agent.observability import observed_span, record_llm_usage
+from agent.model_telemetry import invoke_structured
 from agent.prompt.prompt import SUPERVISOR_PROMPT
 
 
@@ -53,12 +53,10 @@ class Supervisor:
         if review_feedback:
             prompt += f"\n上次复核发现的缺口：\n{review_feedback}"
 
-        with observed_span("llm.call",attributes={"role":"supervisor"}) as span:
-            res=self._model.invoke([SystemMessage(content=prompt),*messages])
-            record_llm_usage(span,"supervisor",res["raw"])
-            if res["parsing_error"] is not None:
-                raise res["parsing_error"]
-            return Dispatch.model_validate(res["parsed"])
+        return invoke_structured(
+            self._model, [SystemMessage(content=prompt), *messages],
+            role="supervisor", result_type=Dispatch,
+        )
 
     
 
