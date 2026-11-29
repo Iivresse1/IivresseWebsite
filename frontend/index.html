@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f221b">
-  <meta name="description" content="livresse | Websites — projects, experiments, and notes on making things for the web.">
+  <meta name="description" content="livresse | Websites — projects, experiments, games, and notes on making things for the web.">
   <title>livresse | Websites</title>
   <link rel="icon" href="assets/wing.svg?v=solid" type="image/svg+xml" sizes="any">
-  <link rel="stylesheet" href="css/style.css?v=cloud2">
+  <link rel="stylesheet" href="css/style.css?v=leisure2">
   <script src="js/api.js?v=3" defer></script>
   <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
   <script src="js/swipe-row.js" defer></script>
-  <script src="js/app.js?v=cloud2" defer></script>
+  <script src="js/app.js?v=leisure2" defer></script>
   <script src="js/todos.js" defer></script>
 </head>
 <body>
@@ -60,7 +60,7 @@
             <p>这里是 Iivresse 的个人网站。你可以向助手咨询日常生活中的问题，也可以通过它了解本站的信息。计划页可以用来安排每天的待办，有空也可以到游戏区看看。</p>
             <p><strong>助手</strong>可以根据站内资料和已有的知识库内容，回答关于这个网站和我的个人项目的问题。你可以输入文字、上传图片，也可以在支持语音识别的浏览器中口述问题。登录后可搜索已有会话并继续提问。</p>
             <p><strong>计划</strong>集中展示今天的待办。登录后可以新增事项，设置开始时间、结束时间和截止日期，完成后直接勾选。左滑待办可编辑或删除。</p>
-            <p><strong>游戏</strong>是网站的休闲区，计划用来发布可以直接在浏览器里玩的小游戏，目前还在筹备中。</p>
+            <p><strong>游戏</strong>集中在 Leisure，可以直接在浏览器里玩五子棋和 2048。</p>
           </div>
         </section>
       </div>
@@ -163,8 +163,20 @@
         </div>
       </section>
 
-      <section class="panel reading-panel reading-layout" id="leisure" aria-labelledby="leisure-title" hidden>
-        <h1 id="leisure-title" lang="zh-CN">休闲</h1>
+      <section class="panel leisure-panel" id="leisure" aria-labelledby="leisure-title" hidden>
+        <h1 class="visually-hidden" id="leisure-title" lang="zh-CN">Leisure</h1>
+        <nav class="leisure-game-nav" aria-label="游戏切换">
+          <a href="#leisure" data-leisure-game="gomoku" aria-current="page">
+            <span>五子棋</span><small>GOMOKU</small>
+          </a>
+          <a href="#leisure" data-leisure-game="2048">
+            <span>2048</span><small>NUMBER GAME</small>
+          </a>
+        </nav>
+        <div class="leisure-game-stage">
+          <iframe class="leisure-frame is-active" data-leisure-frame="gomoku" src="games/gomoku.html" title="五子棋"></iframe>
+          <iframe class="leisure-frame" data-leisure-frame="2048" src="games/2048.html" title="2048" loading="lazy"></iframe>
+        </div>
       </section>
 
       <section class="panel reading-panel reading-layout" id="ui-collect-skills" aria-labelledby="ui-collect-skills-title" hidden>

@@ -1,0 +1,18 @@
+[Unit]
+Description=livresse Leisure game room service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=introduceai
+Group=introduceai
+WorkingDirectory=/opt/introduceai/frontend/games
+ExecStart=/opt/introduceai/frontend/games/server/server.js
+Restart=on-failure
+RestartSec=5
+Environment=HOST=127.0.0.1
+Environment=PORT=4173
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
