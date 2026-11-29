@@ -653,13 +653,18 @@ img, svg { display: block; max-width: 100%; }
   -webkit-tap-highlight-color: transparent;
 }
 
-.helper-orb-character {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  color-scheme: light;
+.cloud-float, .cloud-shape, .cloud-shape img { display: block; width: 100%; pointer-events: none; }
+.cloud-float { animation: cloud-float 3.6s ease-in-out infinite alternate; }
+.helper-widget[data-dragging="true"] .cloud-float { animation-play-state: paused; }
+.cloud-shape { position: relative; transition: transform 200ms cubic-bezier(.23,1,.32,1); }
+.cloud-eye { position: absolute; animation: cloud-blink 4.2s ease-in-out infinite; }
+.cloud-eye.left { left: 25.4125%; top: 34.3689%; width: 16.0066%; }
+.cloud-eye.right { left: 52.8053%; top: 39.0291%; width: 16.3366%; }
+@keyframes cloud-float { to { transform: translateY(-6px); } }
+@keyframes cloud-blink { 0%, 95%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.085); } }
+@media (prefers-reduced-motion: reduce) {
+  .cloud-float, .cloud-eye { animation: none; }
+  .cloud-shape { transform: none !important; transition: none; }
 }
 
 .helper-widget[data-dragging="true"] .helper-orb { cursor: grabbing; }

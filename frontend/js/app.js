@@ -4,7 +4,7 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 const helperWidget = document.querySelector('[data-helper-widget]');
 const helperOrb = document.querySelector('[data-helper-toggle]');
-const helperCharacterSvg = document.querySelector('[data-helper-character]');
+const cloudShape = document.querySelector('.cloud-shape');
 const helperMessages = document.querySelector('[data-helper-messages]');
 const helperForm = document.querySelector('[data-helper-form]');
 const helperInput = document.querySelector('[data-helper-input]');
@@ -30,7 +30,6 @@ const chatArchive = document.querySelector('[data-chat-archive]');
 const helperHiddenViews = new Set(['assistant', 'leisure']);
 let helperPosition = null;
 let helperDrag = null;
-let helperCharacter = null;
 let helperComposerAnimations = [];
 let suppressHelperClick = false;
 let account = null;
@@ -687,25 +686,7 @@ function updateHelperInput() {
   placeHelperChat();
 }
 
-function initHelperCharacter() {
-  if (!helperCharacterSvg || typeof window.GrokCharacter !== 'function') return;
-  helperCharacter = new window.GrokCharacter(helperCharacterSvg, {
-    mode: 'hold',
-    shape: 'blob',
-    color: 'black',
-    scheme: 'light',
-    loginWrap: true,
-    inkFlat: '#000000',
-    eyeColor: '#f3efe6',
-    state: 'curious',
-    followPointer: true
-  });
-  helperCharacter.body?.setAttribute('shape-rendering', 'crispEdges');
-  helperCharacter.eyeEls?.forEach((eye) => eye.setAttribute('shape-rendering', 'crispEdges'));
-}
-
 function initHelperWidget() {
-  initHelperCharacter();
   placeHelperOrb();
 
   helperOrb.addEventListener('pointerdown', (event) => {
@@ -731,12 +712,16 @@ function initHelperWidget() {
     helperDrag.moved = true;
     if (helperForm.hidden) {
       helperWidget.dataset.dragging = 'true';
+      const angle = Math.atan2(deltaY, deltaX);
+      const stretch = 1 + Math.min(.055, Math.hypot(deltaX, deltaY) / 1000);
+      cloudShape.style.transform = `rotate(${angle}rad) scale(${stretch}, ${1 / stretch}) rotate(${-angle}rad)`;
       applyHelperPosition(helperDrag.originX + deltaX, helperDrag.originY + deltaY);
     }
   });
 
   function endHelperDrag(event) {
     if (!helperDrag || helperDrag.pointerId !== event.pointerId) return;
+    cloudShape.style.transform = '';
     suppressHelperClick = helperDrag.moved;
     if (helperOrb.hasPointerCapture(event.pointerId)) helperOrb.releasePointerCapture(event.pointerId);
     helperWidget.dataset.dragging = 'false';
@@ -746,6 +731,7 @@ function initHelperWidget() {
 
   helperOrb.addEventListener('pointerup', endHelperDrag);
   helperOrb.addEventListener('pointercancel', endHelperDrag);
+  helperOrb.addEventListener('lostpointercapture', endHelperDrag);
   helperOrb.addEventListener('dragstart', (event) => event.preventDefault());
   helperOrb.addEventListener('click', (event) => {
     if (suppressHelperClick && event.detail > 0) {
