@@ -36,7 +36,7 @@ async function streamChat(body, onEvent, chatAccount) {
     res = await fetchApi('/api/chat/stream', options);
   } catch (error) {
     if (error.status !== 405 && error.status !== 501) throw error;
-    // Only fall back when the streaming endpoint explicitly declined the request.
+    // 流式接口明确拒绝请求时，才改用普通聊天接口。
     const data = await requestApi('/api/chat', options);
     onEvent({ type: 'start', thread_id: data.thread_id });
     if (data.todo_confirmation) {
