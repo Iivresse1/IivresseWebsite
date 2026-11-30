@@ -303,6 +303,7 @@ def chat_title(messages)->str:
 
 
 def save_chat_title(app_state, thread_key: str, messages) -> None:
+    """保存新会话的标题，保留已设置的标题。"""
     with app_state.checkpointer.cursor() as cursor:
         cursor.execute("""
             INSERT INTO chat_threads(thread_id,title) VALUES(?,?)
@@ -312,7 +313,7 @@ def save_chat_title(app_state, thread_key: str, messages) -> None:
 
 
 def save_todo_chat_messages(app_state, config: dict, messages: list) -> None:
-    # Append to ordinary conversation history without scheduling any model nodes.
+    """将待办消息写入聊天记录，无需运行对话模型。"""
     app_state.workflow.update_state(config, {"messages": messages}, as_node="simple")
     if isinstance(messages[0], HumanMessage):
         history = app_state.workflow.get_state(config).values["messages"]
@@ -320,6 +321,7 @@ def save_todo_chat_messages(app_state, config: dict, messages: list) -> None:
 
 
 def missing_todo_intake(app_state, thread_key: str, request_id: str, history: list) -> list:
+    """从检查点找回尚未写入聊天记录的原始请求。"""
     state = app_state.todo_workflow.get_state(todo_config(thread_key))
     message = state.values.get("intake_message")
     if message is not None and message.id == f"todo-intake:{request_id}" and not any(
@@ -330,6 +332,7 @@ def missing_todo_intake(app_state, thread_key: str, request_id: str, history: li
 
 
 def todo_followup(app_state, config: dict) -> list:
+    """读取会话末尾连续的待办澄清问答。"""
     messages = app_state.workflow.get_state(config).values.get("messages", [])
     start = len(messages)
     while start >= 2 and (
@@ -342,6 +345,7 @@ def todo_followup(app_state, config: dict) -> list:
 
 
 def handle_todo_intake(app_state, model, message: HumanMessage, config: dict) -> dict | None:
+    """识别新增待办的请求，并返回澄清问题或待确认预览。"""
     followup = todo_followup(app_state, config)
     if not followup and not TODO_KEYWORDS.search(message.text):
         return None
@@ -373,6 +377,7 @@ def handle_todo_intake(app_state, model, message: HumanMessage, config: dict) ->
 
 
 def handle_todo_decision(app_state, user_id: str, config: dict, decision: TodoDecision) -> dict:
+    """处理当前账号的确认或取消，并记录处理结果。"""
     thread_key = config["configurable"]["thread_id"]
     history = app_state.workflow.get_state(config).values.get("messages", [])
     if any(message.id == decision.request_id for message in history):
@@ -450,7 +455,7 @@ def stream_chat(body:ChatInput,request:Request,user_id:ChatUserId)->StreamingRes
     """通过 NDJSON 实时发送执行活动和经复核的回复。"""
     thread_id=body.thread_id or uuid4()
 
-    # An explicit decision has no model stream. Resolve conflicts before sending HTTP 200.
+    # 确认和取消无需调用模型，先处理请求冲突，再开始发送响应。
     decision_result=run_chat(body,request,user_id,thread_id) if body.todo_decision else None
 
     async def events():
@@ -562,6 +567,7 @@ def archive_chat_thread(thread_id:UUID,body:ChatThreadUpdate,request:Request,use
 
 @app.get("/api/chat/{thread_id}/todo-confirmation")
 def get_todo_confirmation(thread_id:UUID,request:Request,user_id:ChatUserId)->TodoConfirmation|None:
+    """恢复当前账号指定会话的待办预览，并补写缺失的请求消息。"""
     thread_key=json.dumps([user_id,str(thread_id)],ensure_ascii=False)
     app_state=request.app.state
     with claim_chat_thread(app_state,thread_key):

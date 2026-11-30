@@ -28,21 +28,25 @@ class TodoIntake(BaseModel):
 
 
 class TodoConfirmation(BaseModel):
+    """定义确认卡片所需的待办预览和批准状态。"""
     request_id: str
     todo: TodoPreview
     approved: bool = False
 
 
 class TodoDecision(BaseModel, extra="forbid"):
+    """接收用户对指定待办请求的批准或拒绝。"""
     request_id: str
     decision: Literal["approve", "reject"]
 
 
 class TodoContext(TypedDict):
+    """将已认证的用户 ID 传给待办工具。"""
     user_id: str
 
 
 class TodoState(MessagesState):
+    """保留原始请求消息，供恢复时补写聊天记录。"""
     intake_message: HumanMessage
 
 
@@ -92,6 +96,7 @@ def build_todo_workflow(checkpointer, todos: Todos):
     })
 
     def route_review(state: MessagesState) -> str:
+        """拒绝时直接结束，批准后进入待办写入。"""
         return END if isinstance(state["messages"][-1], ToolMessage) else "create"
 
     graph = StateGraph(TodoState, context_schema=TodoContext)
@@ -106,6 +111,7 @@ def build_todo_workflow(checkpointer, todos: Todos):
 def start_todo_confirmation(
     workflow, thread_key: str, todo: TodoPreview, message: HumanMessage,
 ) -> TodoConfirmation:
+    """保存原始请求和待办预览，并暂停工具执行等待确认。"""
     request_id = str(uuid4())
     call = {"name": CREATE_TODO_TOOL_NAME, "id": request_id, "args": todo.model_dump()}
     workflow.invoke(
@@ -120,10 +126,10 @@ def start_todo_confirmation(
 
 
 def pending_todo_confirmation(workflow, thread_key: str) -> TodoConfirmation | None:
+    """从检查点读取待确认或已批准但尚未写入的待办。"""
     state = workflow.get_state(todo_config(thread_key))
     if not state.next:
         return None
-    # An approved call can still be pending execution after a database failure or interruption.
     message = state.values["messages"][-1]
     call = message.tool_calls[0]
     return TodoConfirmation(
@@ -134,6 +140,7 @@ def pending_todo_confirmation(workflow, thread_key: str) -> TodoConfirmation | N
 
 
 def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: TodoDecision) -> TodoPreview:
+    """核对请求标识，恢复待办确认流程或读取已完成的结果。"""
     config = todo_config(thread_key)
     state = workflow.get_state(config)
     messages = state.values.get("messages", [])
@@ -145,7 +152,7 @@ def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: 
         raise ValueError(TODO_ALREADY_HANDLED)
 
     if not state.next and isinstance(last, ToolMessage):
-        # The tool finished, but its reply may still need to be saved to chat history.
+        # 工具已执行完毕，聊天记录可能仍需补写结果。
         completed_decision = "approve" if last.status == "success" else "reject"
         if last.tool_call_id != decision.request_id or completed_decision != decision.decision:
             raise ValueError(TODO_ALREADY_HANDLED)
@@ -154,7 +161,7 @@ def resume_todo_confirmation(workflow, thread_key: str, user_id: str, decision: 
     if state.interrupts:
         inputs = Command(resume={"decisions": [{"type": decision.decision}]})
     else:
-        # With synchronous checkpoints, a saved review is reused if the write must be retried.
+        # 写入失败后，从已保存的批准状态继续执行。
         if state.next != ("create",) or decision.decision != "approve":
             raise ValueError(TODO_ALREADY_HANDLED)
         inputs = None

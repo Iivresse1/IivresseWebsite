@@ -21,7 +21,7 @@ DateText=Annotated[str,StringConstraints(min_length=1,max_length=40)]
 
 
 class TodoFields(BaseModel):
-    """Optional schedule and deadline fields shared by the Todo and chat APIs."""
+    """定义待办接口和聊天共用的可选日期、计划时段和截止时间。"""
 
     model_config=ConfigDict(extra="forbid")
     date:DateText|None=None
@@ -31,10 +31,12 @@ class TodoFields(BaseModel):
 
 
 class TodoPreview(TodoFields):
+    """定义待确认的待办标题和时间安排。"""
     title:Title
 
 
 class TodoCreate(TodoPreview):
+    """定义新增待办的输入，默认标记为未完成。"""
     done:bool=False
 
 
@@ -126,7 +128,7 @@ class Todos:
         }
 
     def create(self,user_id:str,fields:dict,*,operation_id:str|None=None)->dict:
-        """Validate and commit a Todo and its optional operation receipt together."""
+        """校验待办，并在同一事务中保存待办及可选的操作回执。"""
         todo={**fields,"id":uuid4().hex}
         validate_todo(todo)
         body=json.dumps(todo)
