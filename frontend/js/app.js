@@ -33,12 +33,12 @@ let helperDrag = null;
 let helperComposerAnimations = [];
 let suppressHelperClick = false;
 let account = null;
-const chatTurns = new Map();
+const chatsByThreadId = new Map();
+const pendingChats = new Set();
+const threadActionErrors = new Map();
 let chatThreadRevision = 0;
-let chatLoading = false;
 let chatView = 0;
-let activeThread = null;
-let chatConfirmation = null;
+let activeChat = createChatSession();
 let threadIds = [];
 let threadTitles = {};
 let archivedThreads = new Set();
@@ -180,7 +180,7 @@ function createChatMessage(role, text) {
   return message;
 }
 
-function appendChatMessage(role, text, image) {
+function appendChatMessage(session, role, text, image) {
   const page = createChatMessage(role, text);
   if (image) {
     const picture = document.createElement('img');
@@ -194,16 +194,31 @@ function appendChatMessage(role, text, image) {
     page.querySelector('.helper-message-label').classList.add('visually-hidden');
     appendChatLinks(page.querySelector('.chat-message-body'));
   }
-  chatMessages.append(page);
-  helperMessages.append(bubble);
-  chatEmpty.hidden = true;
-  chatMessages.hidden = false;
-  scrollChat(page, bubble);
+  session.pageMessages.push(page);
+  session.bubbleMessages.push(bubble);
+  if (activeChat === session) {
+    chatMessages.append(page);
+    helperMessages.append(bubble);
+    chatEmpty.hidden = true;
+    chatMessages.hidden = false;
+    scrollChat(page, bubble);
+  }
   return { page, bubble };
 }
 
-function showChatConfirmation({ request_id, todo, approved = false }) {
-  const { page, bubble } = appendChatMessage('assistant', '');
+function removeChatMessage(session, page, bubble) {
+  page.remove();
+  bubble.remove();
+  session.pageMessages = session.pageMessages.filter((node) => node !== page);
+  session.bubbleMessages = session.bubbleMessages.filter((node) => node !== bubble);
+  if (activeChat === session) {
+    chatEmpty.hidden = session.pageMessages.length > 0;
+    chatMessages.hidden = !chatEmpty.hidden;
+  }
+}
+
+function showChatConfirmation(session, { request_id, todo, approved = false }) {
+  const { page, bubble } = appendChatMessage(session, 'assistant', '');
   const confirmation = { requestId: request_id, approved, nodes: [page, bubble], buttons: [] };
   const decisions = approved ? [['approve', '重试保存']] : [['approve', '确认'], ['reject', '取消']];
   for (const node of confirmation.nodes) {
@@ -221,15 +236,17 @@ function showChatConfirmation({ request_id, todo, approved = false }) {
       button.type = 'button';
       button.className = decision === 'approve' ? 'workspace-button workspace-primary' : 'workspace-button';
       button.textContent = label;
-      button.addEventListener('click', () => decideChatTodo(confirmation, decision));
+      button.addEventListener('click', () => decideChatTodo(session, confirmation, decision));
       confirmation.buttons.push(button);
       actions.append(button);
     }
     body.append(title, schedule, actions);
   }
-  chatConfirmation = confirmation;
-  updateChatControls();
-  scrollChat(page, bubble);
+  session.confirmation = confirmation;
+  if (activeChat === session) {
+    updateChatControls();
+    scrollChat(page, bubble);
+  }
 }
 
 function appendChatLinks(body) {
@@ -326,20 +343,22 @@ function scrollChat(page, bubble) {
     ? page.offsetTop : chatMessages.scrollHeight;
 }
 
+function chatIsBusy(session) {
+  return Boolean(session.turn || session.loading || deletingThreads.has(session.threadId));
+}
+
 function updateChatControls() {
   updateHelperInput();
-  const chatTurn = chatTurns.get(account?.user_id);
-  const waiting = chatLoading || chatTurn?.view === chatView || deletingThreads.has(activeThread);
-  chatSubmit.disabled = Boolean(chatTurn || chatConfirmation) || waiting || (!chatInput.value.trim() && !chatImageData);
+  const waiting = chatIsBusy(activeChat);
+  chatSubmit.disabled = waiting || Boolean(activeChat.confirmation) ||
+    (!chatInput.value.trim() && !chatImageData);
   chatImageAdd.disabled = waiting;
   chatImageRemove.disabled = waiting;
   chatVoice.disabled = !chatRecognition || waiting;
-  for (const button of chatConfirmation?.buttons ?? []) {
-    button.disabled = Boolean(chatTurn) || waiting;
-  }
+  for (const button of activeChat.confirmation?.buttons ?? []) button.disabled = waiting;
   for (const button of chatThreads.querySelectorAll('[data-chat-delete]')) {
     const id = button.dataset.chatDelete;
-    button.disabled = chatTurn?.id === id || deletingThreads.has(id);
+    button.disabled = Boolean(chatsByThreadId.get(id)?.turn) || deletingThreads.has(id);
   }
 }
 
@@ -347,9 +366,14 @@ function renderChatThreads() {
   chatThreads.replaceChildren();
   const query = chatSearch.value.trim().toLowerCase();
   const showArchived = chatArchive.getAttribute('aria-pressed') === 'true';
-  threadIds.forEach((id, index) => {
-    const title = threadTitles[id] || `会话 ${index + 1}`;
-    if (archivedThreads.has(id) !== showArchived || !title.toLowerCase().includes(query)) return;
+  const entries = [
+    ...Array.from(pendingChats, (session) => ({ id: null, session, title: session.title })),
+    ...threadIds.map((id, index) => ({
+      id, session: chatsByThreadId.get(id), title: threadTitles[id] || `会话 ${index + 1}`,
+    })),
+  ];
+  for (const [index, { id, session, title }] of entries.entries()) {
+    if (archivedThreads.has(id) !== showArchived || !title.toLowerCase().includes(query)) continue;
     const row = document.createElement('div');
     row.className = 'assistant-thread-row';
     const face = document.createElement('div');
@@ -362,8 +386,29 @@ function renderChatThreads() {
     label.textContent = title;
     button.title = title;
     button.append(label);
-    if (activeThread === id) button.setAttribute('aria-current', 'true');
-    button.addEventListener('click', () => loadChatThread(id));
+    if (session === activeChat) button.setAttribute('aria-current', 'true');
+    if (session?.turn || session?.failed) {
+      const state = document.createElement('span');
+      state.className = 'assistant-thread-state';
+      state.textContent = session.turn ? '正在回复' : '回复失败';
+      button.append(state);
+    }
+    const actionError = threadActionErrors.get(id);
+    if (actionError) {
+      const state = document.createElement('span');
+      state.className = 'assistant-thread-state';
+      state.textContent = '操作失败';
+      state.title = actionError;
+      state.setAttribute('aria-label', `操作失败：${actionError}`);
+      button.append(state);
+    }
+    button.addEventListener('click', () => id ? loadChatThread(id) : openChatSession(session));
+    if (!id && !session.failed) {
+      face.append(button);
+      row.append(face);
+      chatThreads.append(row);
+      continue;
+    }
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'todo-action todo-more';
@@ -371,7 +416,7 @@ function renderChatThreads() {
     toggle.setAttribute('aria-label', `${title}的操作`);
     const actions = document.createElement('div');
     actions.className = 'todo-actions';
-    actions.id = `chat-actions-${id}`;
+    actions.id = id ? `chat-actions-${id}` : `chat-actions-pending-${index}`;
     toggle.setAttribute('aria-controls', actions.id);
     const archive = document.createElement('button');
     archive.type = 'button';
@@ -379,6 +424,7 @@ function renderChatThreads() {
     archive.textContent = showArchived ? '恢复' : '归档';
     archive.addEventListener('click', async () => {
       const currentAccount = account;
+      const view = chatView;
       archive.disabled = true;
       try {
         await requestApi(`/api/chat/${id}`, {
@@ -388,12 +434,12 @@ function renderChatThreads() {
         chatThreadRevision++;
         if (showArchived) archivedThreads.delete(id);
         else archivedThreads.add(id);
+        threadActionErrors.delete(id);
         renderChatThreads();
-        chatArchive.focus();
+        if (view === chatView) chatArchive.focus();
       } catch (error) {
         if (account !== currentAccount) return;
-        if (error.status === 401) applyAccount({ authenticated: false });
-        chatStatus.textContent = error.message;
+        reportChatThreadActionError(id, error);
       } finally {
         archive.disabled = false;
       }
@@ -402,10 +448,18 @@ function renderChatThreads() {
     remove.type = 'button';
     remove.className = 'todo-action';
     remove.textContent = '删除';
-    remove.dataset.chatDelete = id;
+    if (id) remove.dataset.chatDelete = id;
     remove.addEventListener('click', async () => {
       const currentAccount = account;
+      const view = chatView;
+      if ((id ? chatsByThreadId.get(id) : session)?.turn || deletingThreads.has(id)) return;
       if (!window.confirm(`删除会话「${title}」？删除后无法恢复。`)) return;
+      if (!id) {
+        pendingChats.delete(session);
+        if (activeChat === session) loadChatThread(null);
+        else renderChatThreads();
+        return;
+      }
       deletingThreads.add(id);
       updateChatControls();
       try {
@@ -414,33 +468,48 @@ function renderChatThreads() {
         threadIds = threadIds.filter((item) => item !== id);
         delete threadTitles[id];
         archivedThreads.delete(id);
+        threadActionErrors.delete(id);
         chatThreadRevision++;
-        if (activeThread === id) loadChatThread(null);
+        chatsByThreadId.delete(id);
+        if (activeChat.threadId === id) loadChatThread(null);
         else renderChatThreads();
-        chatArchive.focus();
+        if (view === chatView) chatArchive.focus();
       } catch (error) {
         if (account !== currentAccount) return;
-        if (error.status === 401) applyAccount({ authenticated: false });
-        chatStatus.textContent = error.message;
+        reportChatThreadActionError(id, error);
       } finally {
-        deletingThreads.delete(id);
-        updateChatControls();
+        if (account === currentAccount) {
+          deletingThreads.delete(id);
+          updateChatControls();
+        }
       }
     });
-    actions.append(archive, remove);
+    if (id) actions.append(archive);
+    actions.append(remove);
     face.append(button, toggle);
     row.append(face, actions);
     bindSwipeRow(row, face, button, toggle, actions);
     chatThreads.append(row);
-  });
+  }
   chatSearchEmpty.textContent = query ? '没有匹配的会话' : '没有已归档的会话';
   chatSearchEmpty.hidden = (!query && !showArchived) || chatThreads.childElementCount > 0;
   updateChatControls();
 }
 
-async function syncChatThreads(currentAccount, restore = false) {
+function reportChatThreadActionError(id, error) {
+  if (error.status === 401) {
+    applyAccount({ authenticated: false });
+    return;
+  }
+  threadActionErrors.set(id, error.message);
+  if (activeChat.threadId === id && !activeChat.turn) setChatStatus(activeChat, error.message);
+  renderChatThreads();
+}
+
+async function syncChatThreads(currentAccount, selection = 'keep') {
   if (!currentAccount) return;
   const revision = ++chatThreadRevision;
+  const view = chatView;
   const userId = currentAccount.user_id;
   const archiveKey = `introduceai.archived.${userId}`;
   try {
@@ -457,17 +526,25 @@ async function syncChatThreads(currentAccount, restore = false) {
     }
     if (account !== currentAccount || revision !== chatThreadRevision) return;
     localStorage.removeItem(archiveKey);
-    const liveId = chatTurns.get(userId)?.id;
-    threadIds = threads.map((thread) => thread.id);
-    if (liveId && !threadIds.includes(liveId)) threadIds.unshift(liveId);
-    threadTitles = { ...Object.fromEntries(threads.map((thread) => [thread.id, thread.title])),
-      ...(liveId && threadTitles[liveId] && { [liveId]: threadTitles[liveId] }) };
-    archivedThreads = new Set(threads.filter((thread) => thread.archived).map((thread) => thread.id));
-    if (restore) {
+    const remoteIds = new Set(threads.map(({ id }) => id));
+    const localIds = [...chatsByThreadId.values()]
+      .filter(({ threadId, turn, failed }) => (turn || failed) && !remoteIds.has(threadId))
+      .map(({ threadId }) => threadId);
+    threadIds = [...localIds, ...remoteIds];
+    threadTitles = {
+      ...Object.fromEntries(localIds.map((id) => [id, threadTitles[id]])),
+      ...Object.fromEntries(threads.map((thread) => [thread.id, thread.title])),
+    };
+    archivedThreads = new Set([
+      ...localIds.filter((id) => archivedThreads.has(id)),
+      ...threads.filter((thread) => thread.archived).map((thread) => thread.id),
+    ]);
+    const sameView = view === chatView;
+    if (selection === 'restore' && sameView && !activeChat.turn && !activeChat.failed && !activeChat.threadId) {
       const lastThread = sessionStorage.getItem(`introduceai.thread.${userId}`);
       chatArchive.setAttribute('aria-pressed', String(archivedThreads.has(lastThread)));
       loadChatThread(lastThread);
-    } else if (activeThread && !threadIds.includes(activeThread)) {
+    } else if (selection === 'reconcile' && sameView && activeChat.threadId && !threadIds.includes(activeChat.threadId)) {
       loadChatThread(null);
     } else {
       renderChatThreads();
@@ -475,13 +552,56 @@ async function syncChatThreads(currentAccount, restore = false) {
   } catch (error) {
     if (account !== currentAccount || revision !== chatThreadRevision) return;
     if (error.status === 401) applyAccount({ authenticated: false });
-    else chatStatus.textContent = error.message;
+    else if (selection !== 'keep' && view === chatView && !chatIsBusy(activeChat) && !activeChat.failed) {
+      setChatStatus(activeChat, error.message);
+    }
   }
 }
 
-function saveChatTitle(id, title) {
-  if (!title || threadTitles[id]) return;
-  threadTitles[id] = [...title.replace(/\s+/g, ' ').trim()].slice(0, 80).join('');
+function createChatSession(threadId = null) {
+  return {
+    threadId, title: '', pageMessages: [], bubbleMessages: [], confirmation: null,
+    status: '', turn: null, failed: false, loading: false, loaded: !threadId,
+  };
+}
+
+function chatTitle(text) {
+  return [...text.replace(/\s+/g, ' ').trim()].slice(0, 80).join('');
+}
+
+function setChatStatus(session, status) {
+  session.status = status;
+  if (activeChat === session) chatStatus.textContent = status;
+}
+
+function registerThread(session, id) {
+  if (!id || session.threadId) return;
+  session.threadId = id;
+  pendingChats.delete(session);
+  // A history refresh can discover the server ID before the stream delivers it.
+  const known = chatsByThreadId.get(id);
+  const owner = known?.turn || known?.failed ? known : session;
+  chatsByThreadId.set(id, owner);
+  if (!threadIds.includes(id)) threadIds.unshift(id);
+  if (session.title && !threadTitles[id]) threadTitles[id] = session.title;
+  if (activeChat === session || activeChat === known) {
+    if (activeChat !== owner) {
+      activeChat.loading = false;
+      chatView++;
+      activeChat = owner;
+      mountChatMessages(owner);
+      setChatStatus(owner, owner.status);
+    }
+    sessionStorage.setItem(`introduceai.thread.${account.user_id}`, id);
+  }
+  renderChatThreads();
+}
+
+function setChatImage(data, name) {
+  chatImageData = data;
+  chatImagePreview.src = data;
+  chatImageName.textContent = name;
+  chatAttachment.hidden = false;
 }
 
 function clearChatImage() {
@@ -493,54 +613,64 @@ function clearChatImage() {
   updateChatControls();
 }
 
-async function loadChatThread(id, remember = true) {
+function loadChatThread(id, remember = true) {
+  const session = chatsByThreadId.get(id) || createChatSession(id);
+  if (id) chatsByThreadId.set(id, session);
+  return openChatSession(session, remember);
+}
+
+function mountChatMessages(session) {
+  chatMessages.replaceChildren(...session.pageMessages);
+  helperMessages.replaceChildren(...session.bubbleMessages);
+  chatMessages.hidden = session.pageMessages.length === 0;
+  chatEmpty.hidden = !chatMessages.hidden;
+  if (!chatMessages.hidden) scrollChat(chatMessages.lastElementChild, helperMessages.lastElementChild);
+}
+
+async function openChatSession(session, remember = true) {
+  const previous = activeChat;
+  if (session === previous && (session.loaded || session.loading)) return;
+
+  if (previous !== session) {
+    previous.loading = false;
+    if (previous.threadId && !previous.turn && !previous.failed) chatsByThreadId.delete(previous.threadId);
+  }
+  activeChat = session;
   const currentAccount = account;
   const view = ++chatView;
-  activeThread = id;
-  chatConfirmation = null;
+  const isCurrentView = () => account === currentAccount && view === chatView;
+  const id = session.threadId;
   if (currentAccount && remember) {
     const key = `introduceai.thread.${currentAccount.user_id}`;
     if (id) sessionStorage.setItem(key, id);
     else sessionStorage.removeItem(key);
   }
-  chatMessages.replaceChildren();
-  helperMessages.replaceChildren();
-  chatMessages.hidden = true;
-  chatEmpty.hidden = false;
+
+  mountChatMessages(session);
   chatInput.value = '';
   clearChatImage();
   chatRecognition?.abort();
   helperInput.value = '';
-  const chatTurn = chatTurns.get(currentAccount?.user_id);
-  const liveTurn = id && chatTurn?.id === id ? chatTurn : null;
-  chatLoading = Boolean(id && !liveTurn);
-  chatStatus.textContent = chatLoading ? '正在读取会话…' : '';
-  if (liveTurn) {
-    liveTurn.view = view;
-    chatConfirmation = liveTurn.confirmation;
-    chatMessages.append(...liveTurn.pageMessages);
-    helperMessages.append(...liveTurn.bubbleMessages);
-    chatMessages.hidden = false;
-    chatEmpty.hidden = true;
-    scrollChat(chatMessages.lastElementChild, helperMessages.lastElementChild);
-  }
+  session.loading = Boolean(id && !session.loaded);
+  setChatStatus(session, session.loading ? '正在读取会话…' : session.status);
   renderChatThreads();
-  if (!chatLoading) return;
+  if (!session.loading) return;
+
   try {
     const confirmation = await waitForChatConfirmation(id, currentAccount, view);
-    if (view !== chatView) return;
+    if (!isCurrentView()) return;
     const messages = await requestApi(`/api/chat/${id}`, { chatAccount: currentAccount.user_id });
-    if (view !== chatView) return;
+    if (!isCurrentView()) return;
     if (!threadIds.includes(id)) {
       if (!messages.length && !confirmation) {
         loadChatThread(null);
         return;
       }
       threadIds.unshift(id);
+      threadTitles[id] = chatTitle(messages.find((message) => message.role === 'user')?.text || '');
     }
-    saveChatTitle(id, messages.find((message) => message.role === 'user')?.text);
     for (const message of messages) {
-      const { page, bubble } = appendChatMessage(message.role, message.text, message.image);
+      const { page, bubble } = appendChatMessage(session, message.role, message.text, message.image);
       if (!message.activity?.length) continue;
       for (const node of [page, bubble]) {
         const activity = createChatActivity(node.querySelector('.chat-message-body'));
@@ -548,16 +678,17 @@ async function loadChatThread(id, remember = true) {
         activity.finish();
       }
     }
+    session.loaded = true;
+    if (confirmation) showChatConfirmation(session, confirmation);
     renderChatThreads();
-    if (confirmation) showChatConfirmation(confirmation);
-    chatStatus.textContent = '';
+    setChatStatus(session, '');
   } catch (error) {
-    if (view !== chatView) return;
+    if (!isCurrentView()) return;
     if (error.status === 401) applyAccount({ authenticated: false });
-    else chatStatus.textContent = error.message;
+    else setChatStatus(session, error.message);
   } finally {
-    if (view === chatView) {
-      chatLoading = false;
+    if (isCurrentView()) {
+      session.loading = false;
       updateChatControls();
     }
   }
@@ -584,43 +715,53 @@ async function waitForChatConfirmation(id, currentAccount, view) {
 }
 
 async function sendChat(input) {
+  const session = activeChat;
   const requestedView = chatView;
   if (accountReady) await accountReady;
-  if (requestedView !== chatView || chatConfirmation || chatTurns.has(account?.user_id) ||
-      chatLoading || deletingThreads.has(activeThread)) return;
+  if (requestedView !== chatView || chatIsBusy(session) || session.confirmation) return;
   const text = input.value.trim();
   const image = input === chatInput ? chatImageData : '';
+  const imageName = image ? chatImageName.textContent : '';
   if (!text && !image) return;
   if (!account) {
     document.querySelector('.account-link[href="#sign-in"]').click();
     return;
   }
 
-  if (input === chatInput) chatRecognition?.abort();
+  if (input === chatInput) {
+    chatRecognition?.abort();
+    if (image) clearChatImage();
+  }
   input.value = '';
-  appendChatMessage('user', text, image);
-  await runChatTurn({ message: text, thread_id: activeThread, ...(image && { image }) }, input);
+  if (!session.threadId) {
+    session.title = chatTitle(text) || '图片会话';
+    pendingChats.add(session);
+  }
+  appendChatMessage(session, 'user', text, image);
+  const payload = { message: text, thread_id: session.threadId, ...(image && { image }) };
+  await runChatTurn(session, payload, { input, imageName });
 }
 
-function decideChatTodo(confirmation, decision) {
-  if (!account || !activeThread || chatConfirmation !== confirmation ||
-      chatTurns.has(account.user_id) || chatLoading || deletingThreads.has(activeThread)) return;
-  runChatTurn({
-    thread_id: activeThread,
+function decideChatTodo(session, confirmation, decision) {
+  if (!account || activeChat !== session || !session.threadId ||
+      session.confirmation !== confirmation || chatIsBusy(session)) return;
+  runChatTurn(session, {
+    thread_id: session.threadId,
     todo_decision: { request_id: confirmation.requestId, decision }
   });
 }
 
-async function runChatTurn(payload, input) {
+async function runChatTurn(session, payload, { input, imageName } = {}) {
   const currentAccount = account;
-  const turn = { id: activeThread, view: chatView, confirmation: chatConfirmation };
-  const isVisible = () => account === currentAccount && turn.view === chatView;
-  chatTurns.set(currentAccount.user_id, turn);
-  updateChatControls();
-  const reply = appendChatMessage('assistant', '');
-  turn.pageMessages = [...chatMessages.children];
-  turn.bubbleMessages = [...helperMessages.children];
-  chatStatus.textContent = '';
+  const turn = {};
+  const ownsTurn = () => account === currentAccount && session.turn === turn;
+  const isVisible = () => ownsTurn() && activeChat === session;
+  session.turn = turn;
+  session.loaded = true;
+  session.failed = false;
+  setChatStatus(session, '');
+  renderChatThreads();
+  const reply = appendChatMessage(session, 'assistant', '');
   const bodies = [reply.page.querySelector('.chat-message-body'), reply.bubble.querySelector('.chat-message-body')];
   const activities = bodies.map(createChatActivity);
   scrollChat(reply.page, reply.bubble);
@@ -629,34 +770,21 @@ async function runChatTurn(payload, input) {
   let answer = '';
   const drain = () => {
     timer = undefined;
-    if (!pending.length) return;
+    if (!ownsTurn() || !pending.length) return;
     answer += pending.splice(0, Math.max(1, Math.ceil(pending.length / 35))).join('');
     const markup = chatMarkdown.render(answer);
     for (const body of bodies) body.innerHTML = markup;
     if (isVisible()) scrollChat(reply.page, reply.bubble);
     if (pending.length) timer = setTimeout(drain, 18);
   };
-  const registerThread = (id) => {
-    if (account !== currentAccount || !id) return;
-    turn.id = id;
-    if (!threadIds.includes(id)) threadIds.unshift(id);
-    if (input) saveChatTitle(id, payload.message || '图片会话');
-    chatThreadRevision++;
-    if (isVisible()) {
-      activeThread = id;
-      sessionStorage.setItem(`introduceai.thread.${currentAccount.user_id}`, id);
-    }
-    renderChatThreads();
-  };
   const clearConfirmation = () => {
-    turn.confirmation.nodes.forEach((node) => node.remove());
-    turn.confirmation = null;
-    if (isVisible()) chatConfirmation = null;
+    removeChatMessage(session, ...session.confirmation.nodes);
+    session.confirmation = null;
   };
   try {
     const terminal = await streamChat(payload, (event) => {
-      if (account !== currentAccount) return;
-      if (event.type === 'start') registerThread(event.thread_id);
+      if (!ownsTurn()) return;
+      if (event.type === 'start') registerThread(session, event.thread_id);
       if (event.type === 'activity') for (const activity of activities) activity.add(event);
       if (event.type === 'delta') {
         for (const activity of activities) activity.finish();
@@ -667,52 +795,52 @@ async function runChatTurn(payload, input) {
     while (timer !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 18));
     }
-    if (account !== currentAccount) return;
+    if (!ownsTurn()) return;
     for (const activity of activities) activity.finish();
-    if (turn.confirmation) clearConfirmation();
+    if (session.confirmation) clearConfirmation();
     if (terminal.todo_created === true) loadTodos();
     appendChatLinks(bodies[0]);
-    if (terminal.type === 'todo_confirmation' && turn.id !== terminal.thread_id) {
-      registerThread(terminal.thread_id);
-    }
-    if (isVisible()) {
-      if (payload.image) clearChatImage();
-      if (terminal.type === 'todo_confirmation') {
-        if (!answer && !bodies.some((body) => body.childElementCount)) {
-          reply.page.remove();
-          reply.bubble.remove();
-        }
-        showChatConfirmation(terminal);
-      } else {
-        scrollChat(reply.page, reply.bubble);
+    if (terminal.type === 'todo_confirmation') {
+      registerThread(session, terminal.thread_id);
+      if (!answer && !bodies.some((body) => body.childElementCount)) {
+        removeChatMessage(session, reply.page, reply.bubble);
       }
+      showChatConfirmation(session, terminal);
+    }
+    else if (isVisible()) {
+      scrollChat(reply.page, reply.bubble);
     }
     syncChatThreads(currentAccount);
   } catch (error) {
-    if (account !== currentAccount) return;
+    if (!ownsTurn()) return;
     if (error.status === 401) {
       applyAccount({ authenticated: false });
       document.querySelector('.account-link[href="#sign-in"]').click();
       return;
     }
-    if (isVisible() && input && !input.value) input.value = payload.message;
+    session.failed = true;
+    if (isVisible() && input) {
+      if (!input.value) input.value = payload.message;
+      if (payload.image && !chatImageData) setChatImage(payload.image, imageName);
+    }
     for (const activity of activities) activity.finish(true);
     const trace = error.traceId ? `\n追踪 ID ${error.traceId}` : '';
     for (const body of bodies) {
-      body.classList.remove('chat-markdown');
-      body.textContent = error.message + trace;
+      const notice = document.createElement('div');
+      notice.textContent = error.message + trace;
+      body.append(notice);
     }
-    if (isVisible()) chatStatus.textContent = error.message;
-    if (turn.confirmation && [404, 409, 500].includes(error.status)) {
+    setChatStatus(session, error.message);
+    if (session.confirmation && [404, 409, 500].includes(error.status)) {
       try {
-        const latest = await getChatConfirmation(turn.id, currentAccount);
-        if (account !== currentAccount || (!latest && error.status === 500)) return;
-        if (latest?.request_id === turn.confirmation.requestId &&
-            Boolean(latest.approved) === turn.confirmation.approved) return;
+        const latest = await getChatConfirmation(session.threadId, currentAccount);
+        if (!ownsTurn() || (!latest && error.status === 500)) return;
+        if (latest?.request_id === session.confirmation.requestId &&
+            Boolean(latest.approved) === session.confirmation.approved) return;
         clearConfirmation();
-        if (latest && isVisible()) showChatConfirmation(latest);
+        if (latest) showChatConfirmation(session, latest);
       } catch (lookupError) {
-        if (account !== currentAccount) return;
+        if (!ownsTurn()) return;
         if (lookupError.status === 401) applyAccount({ authenticated: false });
         if (lookupError.status === 404) clearConfirmation();
       }
@@ -720,15 +848,23 @@ async function runChatTurn(payload, input) {
   } finally {
     clearTimeout(timer);
     pending = [];
-    if (chatTurns.get(currentAccount.user_id) === turn) chatTurns.delete(currentAccount.user_id);
-    updateChatControls();
+    if (ownsTurn()) {
+      session.turn = null;
+      if (activeChat !== session && !session.failed && chatsByThreadId.get(session.threadId) === session) {
+        chatsByThreadId.delete(session.threadId);
+      }
+      renderChatThreads();
+    }
   }
 }
 
 function applyAccount(session) {
   const nextAccount = session.authenticated ? session : null;
   if (account?.user_id !== nextAccount?.user_id) {
-    if (account) chatTurns.delete(account.user_id);
+    chatsByThreadId.clear();
+    pendingChats.clear();
+    threadActionErrors.clear();
+    deletingThreads.clear();
     account = nextAccount;
     chatThreadRevision++;
     threadIds = [];
@@ -737,7 +873,7 @@ function applyAccount(session) {
     chatArchive.setAttribute('aria-pressed', 'false');
     chatSearch.value = '';
     loadChatThread(null, false);
-    syncChatThreads(account, true);
+    syncChatThreads(account, 'restore');
   }
   document.querySelectorAll('.account-link[href="#sign-in"], .account-link[href="#sign-up"]')
     .forEach((link) => { link.hidden = Boolean(account); });
@@ -751,7 +887,7 @@ window.addEventListener('focus', async () => {
   const session = await requestApi('/api/auth/session').catch(() => null);
   if (!session || account !== currentAccount) return;
   if (session.user_id !== account?.user_id) applyAccount(session);
-  else syncChatThreads(account);
+  else syncChatThreads(account, 'reconcile');
 });
 
 function placeHelperChat() {
@@ -801,8 +937,8 @@ function revealHelperMessage(message) {
 function updateHelperInput() {
   helperInput.style.height = 'auto';
   if (helperInput.value) helperInput.style.height = `${helperInput.scrollHeight}px`;
-  helperSubmit.disabled = Boolean(chatConfirmation) || chatTurns.has(account?.user_id) ||
-    chatLoading || deletingThreads.has(activeThread) || !helperInput.value.trim();
+  helperSubmit.disabled = Boolean(activeChat.confirmation) || chatIsBusy(activeChat) ||
+    !helperInput.value.trim();
   placeHelperChat();
 }
 
@@ -910,10 +1046,7 @@ chatImage.addEventListener('change', () => {
   const reader = new FileReader();
   reader.addEventListener('load', () => {
     if (chatImage.files[0] !== file) return;
-    chatImageData = reader.result;
-    chatImagePreview.src = chatImageData;
-    chatImageName.textContent = file.name;
-    chatAttachment.hidden = false;
+    setChatImage(reader.result, file.name);
     chatStatus.textContent = '';
     updateChatControls();
     chatInput.focus();

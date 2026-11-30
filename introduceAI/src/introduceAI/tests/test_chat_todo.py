@@ -2,8 +2,10 @@
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -176,3 +178,69 @@ class ChatTodoTests(TestCase):
         self.assertEqual(events[-1]["type"], "done", events)
         self.assertIn("计划待办页面", "".join(event.get("text", "") for event in events))
         self.assertFalse(any(event["type"] == "todo_confirmation" for event in events))
+
+    def test_streams_for_distinct_threads_can_overlap(self):
+        messages = ("并行测试 A", "并行测试 B")
+        seeds = {message: f"{message} 开场" for message in messages}
+        entered = {message: Event() for message in messages}
+        release = {message: Event() for message in messages}
+        generate = ChatModel._generate
+
+        def controlled_reply(model, prompt, **kwargs):
+            message = prompt[-1].text
+            if message not in entered:
+                return generate(model, prompt, **kwargs)
+            entered[message].set()
+            if not release[message].wait(15):
+                raise AssertionError(f"Test did not release {message}")
+            reply = AIMessage(content=f"回复 {message}")
+            return ChatResult(generations=[ChatGeneration(message=reply)])
+
+        def post_stream(thread_id, message):
+            return self.client.post("/api/chat/stream", json={
+                "thread_id": thread_id, "message": message,
+            })
+
+        with patch.object(ChatModel, "_generate", controlled_reply), ThreadPoolExecutor() as pool:
+            for first in messages:
+                with self.subTest(first=first):
+                    for message in messages:
+                        entered[message].clear()
+                        release[message].clear()
+                    ids = {}
+                    for message, seed in seeds.items():
+                        response = self.client.post("/api/chat", json={"message": seed})
+                        self.assertEqual(response.status_code, 200, response.text)
+                        ids[message] = response.json()["thread_id"]
+                    replies = {
+                        message: pool.submit(post_stream, ids[message], message) for message in messages
+                    }
+                    try:
+                        for message in messages:
+                            self.assertTrue(entered[message].wait(8), f"Did not enter {message}")
+                        duplicate = self.client.post("/api/chat", json={
+                            "thread_id": ids[first], "message": "重复请求",
+                        })
+                        self.assertEqual(duplicate.status_code, 409, duplicate.text)
+                        release[first].set()
+                        self.assertEqual(replies[first].result(timeout=8).status_code, 200)
+                        other = next(message for message in messages if message != first)
+                        self.assertFalse(replies[other].done())
+                    finally:
+                        for event in release.values():
+                            event.set()
+
+                    for message, future in replies.items():
+                        response = future.result(timeout=8)
+                        self.assertEqual(response.status_code, 200, response.text)
+                        events = [json.loads(line) for line in response.text.splitlines()]
+                        self.assertEqual(events[0], {"type": "start", "thread_id": ids[message]})
+                        self.assertEqual(events[-1]["type"], "done", events)
+                        self.assertEqual("".join(event.get("text", "") for event in events), f"回复 {message}")
+                        history = self.client.get(f"/api/chat/{ids[message]}").json()
+                        self.assertEqual(history, [
+                            {"role": "user", "text": seeds[message]},
+                            {"role": "assistant", "text": "你可以在计划待办页面新增事项。"},
+                            {"role": "user", "text": message},
+                            {"role": "assistant", "text": f"回复 {message}"},
+                        ])

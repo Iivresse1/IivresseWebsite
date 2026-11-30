@@ -1088,6 +1088,7 @@ body:has(.plan-panel:not([hidden])),
 .assistant-thread-link:hover { background: #f1f5f1; }
 .assistant-thread-link { min-width: 0; color: var(--muted); }
 .assistant-thread-link span { overflow: hidden; text-overflow: ellipsis; }
+.assistant-thread-state { flex: none; margin-inline-start: auto; font-size: .75em; }
 .assistant-search-empty { margin: .5rem; color: var(--muted); }
 .assistant-threads svg { opacity: .7; }
 .assistant-thread-link[aria-current="true"],
