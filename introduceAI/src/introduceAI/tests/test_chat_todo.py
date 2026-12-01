@@ -9,16 +9,21 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
 
+from agent.core.react import React
 from service import controller
 from service.auth.accounts import Registration
 
 
 CREATE_MESSAGE = "帮我加个待办，整理周报"
 QUESTION = "怎么新增待办？"
+PLAN = "我的计划是周五整理周报。"
+ADD_PLAN = "把这个加成待办。"
+SAVE_NOTE = "把周五整理周报保存到笔记"
+EXECUTOR_REQUESTS = {"综合回答": "primary", "查证资料": "research", "并行分析": "parallel"}
 
 
 class ChatModel(BaseChatModel):
@@ -26,19 +31,46 @@ class ChatModel(BaseChatModel):
     def _llm_type(self):
         return "todo-acceptance"
 
+    def bind_tools(self, tools, **kwargs):
+        return self
+
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        reply = AIMessage(content="你可以在计划待办页面新增事项。")
+        last = messages[-1]
+        if isinstance(last, ToolMessage) and last.name == "notepad_tool":
+            reply = AIMessage(content=last.text)
+        elif last.text == SAVE_NOTE:
+            reply = AIMessage(content="", tool_calls=[{
+                "name": "notepad_tool", "id": "save-note",
+                "args": {"action": "save", "title": "周报计划", "content": "周五整理周报"},
+            }])
+        else:
+            reply = AIMessage(content="你可以在计划待办页面新增事项。")
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
     def with_structured_output(self, schema, *, include_raw=False, **kwargs):
         def respond(messages):
             if schema.__name__ == "Dispatch":
-                parsed = schema(executor="simple", todo_list="general")
-            elif schema.__name__ == "Memory_Eligibility":
-                parsed = schema(eligible=False)
+                text = messages[-1].text
+                if text in (CREATE_MESSAGE, ADD_PLAN):
+                    parsed = schema(executor="todo", todo_list="action")
+                elif text == SAVE_NOTE:
+                    parsed = schema(executor="primary", todo_list="action", allow_notepad_write=True)
+                else:
+                    parsed = schema(executor=EXECUTOR_REQUESTS.get(text, "simple"), todo_list="general")
             elif schema.__name__ == "TodoIntake":
-                parsed = (schema(intent="create", title="整理周报")
-                          if messages[-1].text == CREATE_MESSAGE else schema(intent="ordinary"))
+                if messages[-1].text == CREATE_MESSAGE or (
+                    messages[-1].text == ADD_PLAN and any(item.text == PLAN for item in messages[:-1])
+                ):
+                    parsed = schema(intent="create", title="整理周报")
+                else:
+                    parsed = schema(intent="clarify", question="要创建哪项待办？")
+            elif schema.__name__ == "SubagentPlan":
+                parsed = schema(tasks=[
+                    {"worker": "jason", "task": "查第一部分"},
+                    {"worker": "wage", "task": "查第二部分"},
+                ])
+            elif schema.__name__ == "Judge":
+                parsed = schema(approved=False, feedback="补充证据", revised_answer="复核后的回复")
             else:
                 raise AssertionError(f"Unexpected structured model request: {schema.__name__}")
             return {
@@ -176,3 +208,37 @@ class ChatTodoTests(TestCase):
         self.assertEqual(events[-1]["type"], "done", events)
         self.assertIn("计划待办页面", "".join(event.get("text", "") for event in events))
         self.assertFalse(any(event["type"] == "todo_confirmation" for event in events))
+
+    def test_creates_todo_using_previous_plan(self):
+        response = self.client.post("/api/chat", json={"message": PLAN})
+        self.assertEqual(response.status_code, 200, response.text)
+        thread_id = response.json()["thread_id"]
+        response = self.client.post("/api/chat", json={"thread_id": thread_id, "message": ADD_PLAN})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["todo_confirmation"]["todo"]["title"], "整理周报")
+        duplicate = self.client.post("/api/chat", json={"thread_id": thread_id, "message": ADD_PLAN})
+        self.assertEqual(duplicate.status_code, 409, duplicate.text)
+        history = self.client.get(f"/api/chat/{thread_id}").json()
+        self.assertEqual([message["text"] for message in history if message["role"] == "user"],
+                         [PLAN, ADD_PLAN])
+
+    def test_reviews_research_and_parallel_only(self):
+        response = self.client.put("/api/memory", json={"key": "preferred_name", "value": "记忆测试用户"})
+        self.assertEqual(response.status_code, 200, response.text)
+
+        def execute(react, messages, tasks, *args, **kwargs):
+            self.assertTrue(any("记忆测试用户" in message.text for message in messages))
+            return {"reply": AIMessage(content="执行回复"), "tool_results": []}
+
+        with patch.object(React, "run", execute):
+            for text, executor in EXECUTOR_REQUESTS.items():
+                with self.subTest(executor=executor):
+                    response = self.client.post("/api/chat", json={"message": text})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    answer = "执行回复" if executor == "primary" else "复核后的回复"
+                    self.assertEqual(response.json()["answer"], answer)
+
+    def test_primary_can_use_notepad_for_explicit_save(self):
+        response = self.client.post("/api/chat", json={"message": SAVE_NOTE})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(json.loads(response.json()["answer"]), {"title": "周报计划", "status": "saved"})

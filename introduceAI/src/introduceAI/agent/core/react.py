@@ -18,16 +18,18 @@ from agent.core.react_middleware import (
 
 class LoopResult(TypedDict):
 
-    """返回本轮输出供复核"""
+    """返回本轮回复及工具回执。"""
 
-    candidate:AIMessage
+    reply:AIMessage
     tool_results:list[ToolMessage]
 
 
 class ReactContext(TypedDict):
-    """传递本轮的工具活动回调。"""
+    """传递已认证用户和本轮工具活动回调。"""
 
     activity:Callable[[dict],None]|None
+    user_id:str|None
+    allow_notepad_write:bool
 
 
 class React:
@@ -55,9 +57,12 @@ class React:
         self,
         messages: Sequence[BaseMessage],
         todo_list: Sequence[str],
-        review_feedback: str = "", *,candidate_chunks:list[str]|None=None,
-        activity:Callable[[dict],None]|None=None) -> LoopResult:
-        """按任务清单和复核反馈执行并返回候选回复。"""
+        review_feedback: str = "", *,stream_chunks:list[str]|None=None,
+        activity:Callable[[dict],None]|None=None,
+        user_id:str|None=None,
+        allow_notepad_write:bool=False,
+    ) -> LoopResult:
+        """按任务清单和复核反馈执行本轮请求。"""
         
         checklist = "\n".join(todo_list)
         instructions = f"本轮任务清单\n{checklist}"
@@ -66,8 +71,8 @@ class React:
 
         inputs = [SystemMessage(content=instructions), *messages]
         config={"recursion_limit":20}
-        context={"activity":activity}
-        if candidate_chunks is None:
+        context={"activity":activity,"user_id":user_id,"allow_notepad_write":allow_notepad_write}
+        if stream_chunks is None:
             outputs=self._agent.invoke({"messages":inputs},config=config,context=context)
         else:
             chunks:dict[str,list[str]]={}
@@ -78,13 +83,13 @@ class React:
                     message,_=data
                     if isinstance(message,AIMessageChunk) and message.id and message.text:
                         chunks.setdefault(message.id,[]).append(message.text)
-            candidate_chunks.clear()
-            candidate_chunks.extend(chunks.get(outputs["messages"][-1].id,[]))
+            stream_chunks.clear()
+            stream_chunks.extend(chunks.get(outputs["messages"][-1].id,[]))
         new_messages = outputs["messages"][len(inputs):]
 
         if not new_messages or not isinstance(new_messages[-1],AIMessage):
-            raise RuntimeError("Agent didn't return candidate reply")
+            raise RuntimeError("Agent didn't return a reply")
 
-        return {"candidate":new_messages[-1],
+        return {"reply":new_messages[-1],
                 "tool_results":[msg for msg in new_messages if isinstance(msg,ToolMessage)]}
     
