@@ -46,7 +46,7 @@ class SubagentResult(TypedDict):
     task:str
     summary:str
     status:str
-    candidate:AIMessage|None
+    reply:AIMessage|None
     tool_results:list[ToolMessage]
 
 
@@ -54,7 +54,7 @@ class ParallelJoinResult(TypedDict):
 
     """join 节点的输出，供 execute 层写入 AgentState"""
 
-    candidate:AIMessage
+    reply:AIMessage
     tool_results:list[ToolMessage]
     subagent_results:list[SubagentResult]
 
@@ -69,6 +69,7 @@ class Parallel:
 
         tools = registry.all_tools() if hasattr(registry, "all_tools") else list(registry)
         self._model=model
+        self._planner=model.with_structured_output(SubagentPlan,method="function_calling",include_raw=True)
         self._workers={
             name: React(model,tools,SUBAGENT_PROMPT,role=f"{role}:{name}")
             for name in SUBAGENT_WORKERS
@@ -88,7 +89,7 @@ class Parallel:
             checklist+=f"\n上次复核发现的缺口：\n{review_feedback}"
         inputs=[SystemMessage(content=PARALLEL_PLAN_PROMPT),SystemMessage(content=checklist),*messages]
         result:SubagentPlan=invoke_structured(
-            self._model,inputs,role="parallel_plan",result_type=SubagentPlan,
+            self._planner,inputs,role="parallel_plan",result_type=SubagentPlan,
         )
         return result.tasks[:MAX_SUBAGENTS]
 
@@ -99,13 +100,13 @@ class Parallel:
         todo_list:str,
     )->ParallelJoinResult:
 
-        """合并各子Agent结果，产出最终候选回复和摘要列表。"""
+        """合并各子Agent结果，产出最终执行回复和摘要列表。"""
 
-        successful=[r for r in results if r["status"]=="success" and r["candidate"] is not None]
+        successful=[r for r in results if r["status"]=="success" and r["reply"] is not None]
         if not successful:
             fallback=AIMessage(content="所有子Agent执行失败，未能完成任务。")
             return ParallelJoinResult(
-                candidate=fallback,
+                reply=fallback,
                 tool_results=[],
                 subagent_results=list(results),
             )
@@ -117,7 +118,7 @@ class Parallel:
             ) or "  （无工具调用）"
             parts.append(
                 f"子Agent {r['worker']} 的任务：{r['task']}\n"
-                f"回复：\n{r['candidate'].text}\n"
+                f"回复：\n{r['reply'].text}\n"
                 f"工具结果：\n{sub_tools}"
             )
         evidence="\n\n---\n\n".join(parts)
@@ -138,7 +139,7 @@ class Parallel:
             flat_tools.extend(r["tool_results"])
 
         return ParallelJoinResult(
-            candidate=final,
+            reply=final,
             tool_results=flat_tools,
             subagent_results=list(results),
         )

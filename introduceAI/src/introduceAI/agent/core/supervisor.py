@@ -29,7 +29,9 @@ class Dispatch(BaseModel):
 
     """ 记录本轮：执行者/任务清单 """
 
-    executor : Literal["simple","primary","research"]=Field(description="直接回答、通用执行或资料查询")
+    executor: Literal["simple", "primary", "research", "parallel", "todo"] = Field(
+        description="直接回答、通用执行、资料查询、并行拆分或新增个人待办"
+    )
     todo_list: Literal["general","research","action"]=Field(description="任务清单")
 
 
@@ -44,12 +46,14 @@ class Supervisor:
         self._model=model.with_structured_output(Dispatch,method="function_calling",include_raw=True)
 
     def dispatch(
-        self, messages: Sequence[BaseMessage], review_feedback: str = ""
+        self, messages: Sequence[BaseMessage], review_feedback: str = "", *, allow_todo: bool = True,
     ) -> Dispatch:
         """根据会话与复核反馈选择执行者和任务清单。"""
 
         names=",".join(TODO_LISTS)
         prompt=f"{SUPERVISOR_PROMPT}\n可用任务清单:{names}"
+        if not allow_todo:
+            prompt += "\n待办判断已完成，本次只允许 simple、primary、research 或 parallel。"
         if review_feedback:
             prompt += f"\n上次复核发现的缺口：\n{review_feedback}"
 

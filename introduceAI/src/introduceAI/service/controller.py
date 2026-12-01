@@ -22,15 +22,11 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from agent.graph.todo_confirmation import (
     TODO_ALREADY_HANDLED,
-    TODO_KEYWORDS,
     TodoConfirmation,
     TodoDecision,
     build_todo_workflow,
     pending_todo_confirmation,
-    prepare_todo,
-    read_todo_intent,
     resume_todo_confirmation,
-    start_todo_confirmation,
     todo_config,
 )
 from agent.graph.workflow import build_workflow
@@ -139,9 +135,8 @@ async def lifespan(app:FastAPI):
     knowledge_dir=PROJECT_ROOT/os.environ.get("INTRODUCEAI_KNOWLEDGE_DIR","knowledge")
     scan_interval=float(os.environ.get("INTRODUCEAI_KNOWLEDGE_SCAN_SECONDS","30"))
     hyde_threshold=float(os.environ.get("INTRODUCEAI_HYDE_THRESHOLD","0.70"))
-    eligible_turns=int(os.environ.get("INTRODUCEAI_MEMORY_ELIGIBLE_TURNS","3"))
-    if not 0 < scan_interval <= 3600 or not -1 <= hyde_threshold <= 1 or eligible_turns < 1:
-        raise ValueError("请检查扫描间隔、HyDE 门槛和记忆轮次阈值配置")
+    if not 0 < scan_interval <= 3600 or not -1 <= hyde_threshold <= 1:
+        raise ValueError("请检查扫描间隔和 HyDE 门槛配置")
 
     tracer_provider,meter_provider=configure_telemetry()
     model=None
@@ -157,7 +152,7 @@ async def lifespan(app:FastAPI):
             chunk_size=20,
         )
         knowledge=KnowledgeBase(knowledge_dir,embeddings,model,hyde_threshold)
-        memory=Memory(data_dir/"memory.sqlite",model,eligible_turns)
+        memory=Memory(data_dir/"memory.sqlite")
         project_search=create_knowledge_search(knowledge)
         tools=[project_search]
         tavily_key=os.environ.get("TAVILY_API_KEY","").strip()
@@ -178,14 +173,15 @@ async def lifespan(app:FastAPI):
                         archived INTEGER
                     )
                 """)
+            app.state.todo_workflow=build_todo_workflow(checkpointer,app.state.todos)
             app.state.workflow=build_workflow(
                 tools=tools,
                 research_tool_names=[tool.name for tool in tools],
                 checkpointer=checkpointer,
                 memory=memory,
                 model=model,
+                todo_workflow=app.state.todo_workflow,
             )
-            app.state.todo_workflow=build_todo_workflow(checkpointer,app.state.todos)
             app.state.memory=memory
             app.state.checkpointer=checkpointer
             app.state.turn_lock=Lock()
@@ -257,6 +253,7 @@ def chat_workflow(app_state,settings,model):
         checkpointer=app_state.checkpointer,
         memory=app_state.memory,
         model=model,
+        todo_workflow=app_state.todo_workflow,
     )
 
 
@@ -313,63 +310,18 @@ def save_chat_title(app_state, thread_key: str, messages) -> None:
 
 def save_todo_chat_messages(app_state, config: dict, messages: list) -> None:
     # Append to ordinary conversation history without scheduling any model nodes.
-    app_state.workflow.update_state(config, {"messages": messages}, as_node="simple")
+    app_state.workflow.update_state(config, {"messages": messages}, as_node="process_memory")
     if isinstance(messages[0], HumanMessage):
         history = app_state.workflow.get_state(config).values["messages"]
         save_chat_title(app_state, config["configurable"]["thread_id"], history)
 
 
-def missing_todo_intake(app_state, thread_key: str, request_id: str, history: list) -> list:
+def missing_todo_intake(app_state, thread_key: str, history: list) -> list:
     state = app_state.todo_workflow.get_state(todo_config(thread_key))
     message = state.values.get("intake_message")
-    if message is not None and message.id == f"todo-intake:{request_id}" and not any(
-        entry.id == message.id for entry in history
-    ):
+    if message is not None and not any(entry.id == message.id for entry in history):
         return [message]
     return []
-
-
-def todo_followup(app_state, config: dict) -> list:
-    messages = app_state.workflow.get_state(config).values.get("messages", [])
-    start = len(messages)
-    while start >= 2 and (
-        isinstance(messages[start - 2], HumanMessage)
-        and isinstance(messages[start - 1], AIMessage)
-        and messages[start - 1].additional_kwargs.get("todo_clarification")
-    ):
-        start -= 2
-    return messages[start:]
-
-
-def handle_todo_intake(app_state, model, message: HumanMessage, config: dict) -> dict | None:
-    followup = todo_followup(app_state, config)
-    if not followup and not TODO_KEYWORDS.search(message.text):
-        return None
-    intake = read_todo_intent(model, message, followup)
-    if intake.intent == "ordinary":
-        return None
-
-    todo = None
-    question = intake.question or "请告诉我这条待办的标题，并确认你要安排的日期或时间。"
-    if intake.intent == "create":
-        try:
-            todo = prepare_todo(intake)
-        except (ValueError, OverflowError):
-            if not intake.title or not intake.title.strip():
-                question = "你想记录什么待办？"
-    if todo is None:
-        reply = AIMessage(content=question, additional_kwargs={"todo_clarification": True})
-        save_todo_chat_messages(app_state, config, [message, reply])
-        return {"answer": question}
-
-    thread_key = config["configurable"]["thread_id"]
-    if pending_todo_confirmation(app_state.todo_workflow, thread_key) is not None:
-        raise HTTPException(409, detail={"message": "请先处理本会话中待确认的待办。"})
-    pending = start_todo_confirmation(app_state.todo_workflow, thread_key, todo, message)
-    save_todo_chat_messages(
-        app_state, config, missing_todo_intake(app_state, thread_key, pending.request_id, [])
-    )
-    return {"answer": "", "todo_confirmation": pending}
 
 
 def handle_todo_decision(app_state, user_id: str, config: dict, decision: TodoDecision) -> dict:
@@ -383,12 +335,12 @@ def handle_todo_decision(app_state, user_id: str, config: dict, decision: TodoDe
         raise HTTPException(409, detail={"message": TODO_ALREADY_HANDLED}) from error
     created = decision.decision == "approve"
     answer = f"已创建待办：{todo.title}" if created else "已取消创建待办。"
-    messages = missing_todo_intake(app_state, thread_key, decision.request_id, history)
+    messages = missing_todo_intake(app_state, thread_key, history)
     save_todo_chat_messages(app_state, config, [*messages, AIMessage(content=answer, id=decision.request_id)])
     return {"answer": answer, "todo_created": True} if created else {"answer": answer}
 
 
-def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,candidate_chunks:list[str]|None=None,activity:Callable[[dict],None]|None=None,reply_delta:Callable[[str],None]|None=None)->ChatOutput:
+def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,stream_chunks:list[str]|None=None,activity:Callable[[dict],None]|None=None,reply_delta:Callable[[str],None]|None=None)->ChatOutput:
     """执行带有会话隔离和追踪的一轮对话。"""
     thread_key=json.dumps([user_id,str(thread_id)],ensure_ascii=False)
     content=body.message
@@ -410,15 +362,10 @@ def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,candida
                 message=HumanMessage(content=content,id=str(uuid4()))
                 settings=app_state.assistant_settings.read(user_id)
                 with chat_model(app_state,settings) as model:
-                    result=handle_todo_intake(app_state,model,message,config)
-                    if result is not None:
-                        return ChatOutput(thread_id=thread_id,trace_id=trace_id,**result)
-
                     workflow=chat_workflow(app_state,settings,model)
-                    memories=app_state.memory.read(user_id)
-                    context={"preferences":memories,"user_id":user_id,"thread_id":str(thread_id)}
-                    if candidate_chunks is not None:
-                        context["candidate_chunks"]=candidate_chunks
+                    context={"user_id":user_id,"thread_id":str(thread_id)}
+                    if stream_chunks is not None:
+                        context["stream_chunks"]=stream_chunks
                     if activity is not None:
                         records={}
 
@@ -431,9 +378,15 @@ def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,candida
                         context["activity_records"]=records
                     if reply_delta is not None:
                         context["reply_delta"]=reply_delta
-                    res=workflow.invoke({"messages":[message]},config=config,context=context)
+                    res=workflow.invoke({"messages":[message]},config=config,context=context,durability="sync")
+                    if res.get("todo_confirmation_blocked"):
+                        raise HTTPException(409,detail={"message":"请先处理本会话中待确认的待办。"})
                     save_chat_title(app_state,thread_key,res["messages"])
-            return ChatOutput(answer=res["messages"][-1].text,thread_id=thread_id,trace_id=trace_id)
+            pending=res.get("todo_confirmation")
+            return ChatOutput(
+                answer="" if pending else res["messages"][-1].text,
+                thread_id=thread_id,trace_id=trace_id,todo_confirmation=pending,
+            )
         except HTTPException:
             raise
         except FreePoolUnavailable as error:
@@ -478,7 +431,7 @@ def stream_chat(body:ChatInput,request:Request,user_id:ChatUserId)->StreamingRes
 
             try:
                 res=decision_result or run_chat(
-                    body,request,user_id,thread_id,candidate_chunks=chunks,
+                    body,request,user_id,thread_id,stream_chunks=chunks,
                     activity=lambda event: publish({"type":"activity",**event}),
                     reply_delta=reply_delta,
                 )
@@ -569,7 +522,7 @@ def get_todo_confirmation(thread_id:UUID,request:Request,user_id:ChatUserId)->To
         if pending is not None:
             config=todo_thread_config(thread_key)
             history=app_state.workflow.get_state(config).values.get("messages",[])
-            messages=missing_todo_intake(app_state,thread_key,pending.request_id,history)
+            messages=missing_todo_intake(app_state,thread_key,history)
             if messages:
                 save_todo_chat_messages(app_state,config,messages)
         return pending
@@ -603,6 +556,7 @@ def delete_chat_thread(thread_id:UUID,request:Request,user_id:ChatUserId)->Respo
     with claim_chat_thread(request.app.state,thread_key):
         request.app.state.checkpointer.delete_thread(todo_config(thread_key)["configurable"]["thread_id"])
         request.app.state.checkpointer.delete_thread(thread_key)
+        request.app.state.memory.delete_thread_summary(user_id,str(thread_id))
         with request.app.state.checkpointer.cursor() as cursor:
             cursor.execute("DELETE FROM chat_threads WHERE thread_id=?",(thread_key,))
     return Response(status_code=204)

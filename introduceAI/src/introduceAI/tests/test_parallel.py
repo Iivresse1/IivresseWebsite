@@ -27,10 +27,8 @@ class TestParallelPlan:
         ])
         parallel, _ = self._make_parallel(None)
         msgs = [HumanMessage(content="今天天气如何")]
-        sends = parallel.plan(msgs, "research")
-        assert len(sends) == 1
-        assert sends[0].node == "subagent_jason"
-        assert sends[0].arg["task"] == "查天气"
+        tasks = parallel.plan_tasks(msgs, "research")
+        assert [(task.worker, task.task) for task in tasks] == [("jason", "查天气")]
 
     @patch("agent.core.parallel.invoke_structured")
     def test_plan_three_tasks(self, mock_invoke):
@@ -41,11 +39,8 @@ class TestParallelPlan:
         ])
         parallel, _ = self._make_parallel(None)
         msgs = [HumanMessage(content="综合天气和新闻")]
-        sends = parallel.plan(msgs, "research")
-        assert len(sends) == 3
-        assert sends[0].node == "subagent_jason"
-        assert sends[1].node == "subagent_wage"
-        assert sends[2].node == "subagent_muck"
+        tasks = parallel.plan_tasks(msgs, "research")
+        assert [task.worker for task in tasks] == ["jason", "wage", "muck"]
 
     @patch("agent.core.parallel.invoke_structured")
     def test_plan_truncates_over_limit(self, mock_invoke):
@@ -56,8 +51,8 @@ class TestParallelPlan:
             SubagentTask(worker="jason", task="D"),
         ])
         parallel, _ = self._make_parallel(None)
-        sends = parallel.plan([HumanMessage(content="x")], "general")
-        assert len(sends) == 3
+        tasks = parallel.plan_tasks([HumanMessage(content="x")], "general")
+        assert len(tasks) == 3
 
 
 class TestParallelJoin:
@@ -65,7 +60,7 @@ class TestParallelJoin:
         return SubagentResult(
             worker=worker, task=f"task-{worker}", summary=summary,
             status=status,
-            candidate=AIMessage(content=f"reply from {worker}") if status == "success" else None,
+            reply=AIMessage(content=f"reply from {worker}") if status == "success" else None,
             tool_results=[],
         )
 
@@ -76,7 +71,7 @@ class TestParallelJoin:
         results = [self._make_result("jason", "ok"), self._make_result("wage", "ok")]
         msgs = [HumanMessage(content="test")]
         result = parallel.join(results, msgs, "research")
-        assert result["candidate"].text == "merged answer"
+        assert result["reply"].text == "merged answer"
         assert len(result["subagent_results"]) == 2
         assert len(result["tool_results"]) == 0
 
@@ -89,7 +84,7 @@ class TestParallelJoin:
             self._make_result("wage", "", status="failed"),
         ]
         result = parallel.join(results, [], "research")
-        assert result["candidate"].text == "merged answer"
+        assert result["reply"].text == "merged answer"
         assert len(result["subagent_results"]) == 2
         assert result["subagent_results"][1]["status"] == "failed"
 
@@ -101,7 +96,7 @@ class TestParallelJoin:
             self._make_result("wage", "", status="failed"),
         ]
         result = parallel.join(results, [], "research")
-        assert "失败" in result["candidate"].text
+        assert "失败" in result["reply"].text
         assert len(result["tool_results"]) == 0
 
     def test_join_merges_tool_results(self):
