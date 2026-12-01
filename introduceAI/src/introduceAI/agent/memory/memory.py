@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Literal, get_args
@@ -16,6 +17,7 @@ PreferenceKey = Literal[
 _RECENT_MESSAGES = 24
 _SUMMARY_THRESHOLD = 6000
 _SUMMARY_LIMIT = 3000
+_SUMMARY_BATCH_LIMIT = 12000
 
 
 def short_text(text: str, limit: int) -> str:
@@ -28,6 +30,21 @@ def _conversation(messages: list[BaseMessage]) -> list[BaseMessage]:
         if isinstance(message, HumanMessage)
         or (isinstance(message, AIMessage) and not message.tool_calls)
     ]
+
+
+def _summary_batches(messages: list[BaseMessage]) -> Iterator[list[dict[str, str]]]:
+    batch = []
+    size = 0
+    for message in messages:
+        entry = {"role": message.type, "text": short_text(message.text, _SUMMARY_THRESHOLD)}
+        length = len(json.dumps(entry, ensure_ascii=False)) + 2
+        if batch and size + length > _SUMMARY_BATCH_LIMIT:
+            yield batch
+            batch, size = [], 0
+        batch.append(entry)
+        size += length
+    if batch:
+        yield batch
 
 
 class Memory:
@@ -147,13 +164,25 @@ class Memory:
         cutoff = len(conversation) - _RECENT_MESSAGES
         if cutoff <= covered or sum(len(message.text) for message in conversation[covered:]) < _SUMMARY_THRESHOLD:
             return
-        payload = {
-            "previous_summary": previous,
-            "messages": [
-                {"role": message.type, "text": short_text(message.text, _SUMMARY_THRESHOLD)}
-                for message in conversation[covered:cutoff]
-            ],
-        }
+        for batch in _summary_batches(conversation[covered:cutoff]):
+            summary = self._summarize(model, previous, batch)
+            if not summary:
+                return
+            next_covered = covered + len(batch)
+            with closing(sqlite3.connect(self._db_path)) as conn, conn:
+                saved = conn.execute("""
+                    INSERT INTO thread_summaries VALUES (?, ?, ?, ?)
+                    ON CONFLICT(user_id, thread_id) DO UPDATE SET
+                        summary=excluded.summary, message_count=excluded.message_count
+                    WHERE thread_summaries.message_count=?
+                """, (user_id, thread_id, summary, next_covered, covered))
+                if not saved.rowcount:
+                    return
+            previous, covered = summary, next_covered
+
+    @staticmethod
+    def _summarize(model, previous: str, batch: list[dict[str, str]]) -> str:
+        payload = {"previous_summary": previous, "messages": batch}
         with observed_span("llm.call", attributes={"role": "memory.summary"}) as span:
             result = model.invoke([
                 SystemMessage(content=(
@@ -163,16 +192,7 @@ class Memory:
                 HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
             ])
             record_llm_usage(span, "memory.summary", result)
-        summary = short_text(result.text.strip(), _SUMMARY_LIMIT)
-        if not summary:
-            return
-        with closing(sqlite3.connect(self._db_path)) as conn, conn:
-            conn.execute("""
-                INSERT INTO thread_summaries VALUES (?, ?, ?, ?)
-                ON CONFLICT(user_id, thread_id) DO UPDATE SET
-                    summary=excluded.summary, message_count=excluded.message_count
-                WHERE thread_summaries.message_count=?
-            """, (user_id, thread_id, summary, cutoff, covered))
+        return short_text(result.text.strip(), _SUMMARY_LIMIT)
 
     def delete_thread_summary(self, user_id: str, thread_id: str) -> None:
         with closing(sqlite3.connect(self._db_path)) as conn, conn:

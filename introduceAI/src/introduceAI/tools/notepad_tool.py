@@ -19,7 +19,8 @@ def create_notepad(memory: Memory) -> BaseTool:
         if action == "save" and content is None:
             raise ValueError("保存笔记时需要提供内容")
 
-        user_id = get_runtime().context["user_id"]
+        context = get_runtime().context or {}
+        user_id = context.get("user_id")
         if not user_id:
             raise ValueError("访问笔记需要认证账户")
         if action == "list":
@@ -31,6 +32,8 @@ def create_notepad(memory: Memory) -> BaseTool:
                 return {"title": title, "status": "not_found"}
             return {"title": title, "content": note, "status": "found"}
 
+        if not context.get("allow_notepad_write"):
+            return {"title": title, "status": "write_not_allowed"}
         memory.save_notepad(user_id, title, content)
         return {"title": title, "status": "saved"}
 

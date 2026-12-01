@@ -53,6 +53,7 @@ class AgentContext(TypedDict):
     thread_id:str
     model_messages:NotRequired[list[BaseMessage]]
     pending_todo:NotRequired[TodoConfirmation|None]
+    allow_notepad_write:NotRequired[bool]
     stream_chunks:NotRequired[list[str]]
     activity:NotRequired[Callable[[dict],None]]
     activity_records:NotRequired[dict[str,dict]]
@@ -120,9 +121,8 @@ def build_workflow(tools:Iterable[BaseTool],
                 pending = pending_todo_confirmation(todo_workflow, config["configurable"]["thread_id"])
             context["pending_todo"] = pending
             if memory is not None:
+                process_memory(state, runtime)
                 working = {"pending_todo": pending.todo.model_dump(mode="json")} if pending else {}
-                if state.get("review_feedback"):
-                    working["review_feedback"] = state["review_feedback"]
                 context["model_messages"] = memory.messages_with_memory(
                     context["user_id"], context["thread_id"], state["messages"], working,
                 )
@@ -169,6 +169,10 @@ def build_workflow(tools:Iterable[BaseTool],
         if retries and result.executor not in ("research", "parallel"):
             return {"agent": state["agent"], "todo_list": state["todo_list"]}
         executor = "primary" if result.executor == "todo" and not allow_todo else result.executor
+        if runtime.context:
+            runtime.context["allow_notepad_write"] = (
+                result.executor == "primary" and result.todo_list == "action" and result.allow_notepad_write
+            )
         return {"agent": executor, "todo_list": result.todo_list}
 
     def choose_agent(state:AgentState)-> str:
@@ -219,6 +223,7 @@ def build_workflow(tools:Iterable[BaseTool],
             stream_chunks=context.get("stream_chunks"),
             activity=context.get("activity"),
             user_id=context.get("user_id"),
+            allow_notepad_write=context.get("allow_notepad_write", False),
         )
 
     def execute(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
@@ -382,7 +387,7 @@ def build_workflow(tools:Iterable[BaseTool],
         return "finish"
 
     def process_memory(state:AgentState,runtime:Runtime[AgentContext])->dict:
-        """在本轮结束后按需压缩已归档的消息。"""
+        """按需压缩较早的会话消息。"""
         if memory is None or not runtime.context:
             return {}
         try:
@@ -391,7 +396,7 @@ def build_workflow(tools:Iterable[BaseTool],
                 model=model,
             )
         except Exception:
-            logger.warning("本轮会话摘要更新失败", exc_info=True)
+            logger.warning("本轮会话摘要更新失败，请查看 memory.summary 的模型调用")
         return {}
 
     
