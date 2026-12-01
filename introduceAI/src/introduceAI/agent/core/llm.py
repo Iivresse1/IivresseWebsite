@@ -11,6 +11,11 @@ class FreePoolChatOpenAI(ChatOpenAI):
 
     _pool: FreeModelPool | None = PrivateAttr(default=None)
 
+    @property
+    def pool(self):
+        """读取免费池目录，供会话模型选择使用。"""
+        return self._pool
+
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
         """填入免费模型名，并为纯文本模型保留附件提示。"""
         if self._pool is None:

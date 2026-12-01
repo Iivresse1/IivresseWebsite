@@ -1,0 +1,164 @@
+.assistant-panel,
+.assistant-settings-dialog {
+  /* Static fallbacks keep the pale-green surfaces readable without color-mix support. */
+  --assistant-surface: #ecefe8;
+  --assistant-line: #cdddcf;
+}
+
+@supports (background: color-mix(in srgb, red 45%, blue)) {
+  .assistant-panel,
+  .assistant-settings-dialog {
+    --assistant-surface: color-mix(in srgb, var(--mist) 45%, var(--paper));
+    --assistant-line: color-mix(in srgb, var(--green) 24%, var(--mist));
+  }
+}
+
+.assistant-panel {
+  margin-inline: auto;
+  border-color: var(--pine);
+  border-radius: 8px;
+}
+
+.assistant-sidebar {
+  gap: .35rem;
+  border-color: var(--assistant-line);
+  background: var(--assistant-surface);
+  color: var(--forest);
+}
+
+.assistant-sidebar :is(.assistant-section-label, .assistant-search-empty, button) {
+  color: var(--forest);
+}
+
+.assistant-search input {
+  border-color: var(--assistant-line);
+  background: var(--paper);
+  color: var(--forest);
+}
+
+.assistant-search input::placeholder,
+.assistant-search svg { color: var(--muted); }
+
+.assistant-sidebar :is(button[aria-current="true"], button[aria-pressed="true"]) {
+  background: var(--mist);
+  color: var(--forest);
+}
+
+.assistant-sidebar button:hover {
+  background: var(--mist);
+}
+
+@supports (background: color-mix(in srgb, red 65%, blue)) {
+  .assistant-sidebar button:hover {
+    background: color-mix(in srgb, var(--mist) 65%, var(--assistant-surface));
+  }
+}
+
+.assistant-settings-trigger {
+  border: 1px solid var(--assistant-line);
+  border-radius: 5px;
+}
+
+.assistant-settings-trigger svg { fill: var(--assistant-surface); }
+
+.assistant-empty { max-inline-size: 100%; min-inline-size: 0; }
+
+.assistant-settings-dialog {
+  border-color: var(--assistant-line);
+  background: var(--assistant-surface);
+  border-radius: 8px;
+}
+
+.assistant-settings-dialog .auth-main { padding: 0; }
+.assistant-settings-dialog[open],
+.assistant-settings-dialog::backdrop { animation: none; }
+
+.assistant-settings-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 3.75rem;
+  padding: .85rem 1.25rem;
+  border-bottom: 1px solid var(--assistant-line);
+  background: var(--mist);
+  color: var(--forest);
+}
+
+.assistant-settings-header .auth-close {
+  top: 50%;
+  right: 1rem;
+  transform: translateY(-50%);
+  border-color: var(--assistant-line);
+  border-radius: 5px;
+  color: var(--forest);
+}
+
+.assistant-settings-header .auth-close:hover { background: var(--assistant-surface); }
+.assistant-settings-dialog .auth-form { margin: 0; padding: 1.1rem 1.25rem 1.25rem; }
+.assistant-settings-dialog .settings-status { margin-inline: 1.25rem; }
+
+.assistant-settings-dialog fieldset {
+  padding: .75rem;
+  border: 1px solid var(--assistant-line);
+  border-radius: 5px;
+  background: var(--paper);
+}
+
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .assistant-settings-dialog fieldset {
+    background: color-mix(in srgb, var(--assistant-surface) 50%, white);
+  }
+}
+
+.assistant-settings-dialog legend { padding-inline: .35rem; color: var(--forest); }
+.assistant-settings-dialog .auth-field input { border-radius: 5px; }
+
+.assistant-settings-dialog .settings-toggle {
+  min-height: 2.5rem;
+  padding: .45rem .6rem;
+  border-radius: 5px;
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.assistant-settings-dialog .settings-toggle:has(:checked) { background: var(--mist); }
+.assistant-settings-dialog .settings-save { border-radius: 5px; background: var(--forest); }
+.assistant-settings-dialog .settings-save:hover { background: var(--nav-hover); }
+
+.assistant-thread-row + .assistant-thread-row {
+  border-top: 1px solid var(--assistant-line);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-panel .helper-message-user.is-just-sent {
+    animation: assistant-message-sent 150ms var(--ease);
+  }
+
+  .assistant-panel .chat-reply-chunk {
+    animation: assistant-reply-reveal 145ms var(--ease);
+  }
+}
+
+@keyframes assistant-message-sent {
+  from { transform: scale(1.02, .97); }
+  to { transform: none; }
+}
+
+@keyframes assistant-reply-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.composer-model {
+  flex: none;
+  max-width: 9rem;
+  height: 2rem;
+  padding: 0 .5rem;
+  border: 1px solid var(--assistant-line, #d8e2d8);
+  border-radius: 8px;
+  background: var(--composer-control, #eaf0eb);
+  color: var(--composer-ink, #20332b);
+  font-size: .75rem;
+}
+.composer-model:disabled { opacity: .6; cursor: default; }
+.composer-model:focus-visible { outline: 2px solid var(--green, #367d5d); outline-offset: 2px; }

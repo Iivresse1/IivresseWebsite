@@ -194,6 +194,28 @@ class Memory:
             record_llm_usage(span, "memory.summary", result)
         return short_text(result.text.strip(), _SUMMARY_LIMIT)
 
+    def compact_thread_summary(
+        self, user_id: str, thread_id: str, messages: list[BaseMessage], *, model,
+    ) -> None:
+        """按当前消息推进会话摘要，供更换模型时压缩上下文。"""
+        conversation = _conversation(messages)
+        previous, covered = self._read_thread_summary(user_id, thread_id)
+        summary = previous
+        for batch in _summary_batches(conversation[covered:]):
+            summary = self._summarize(model, summary, batch)
+            if not summary:
+                raise RuntimeError("会话上下文压缩失败")
+            covered += len(batch)
+        with closing(sqlite3.connect(self._db_path)) as conn, conn:
+            saved = conn.execute("""
+                INSERT INTO thread_summaries VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id, thread_id) DO UPDATE SET
+                    summary=excluded.summary, message_count=excluded.message_count
+                WHERE thread_summaries.message_count=?
+            """, (user_id, thread_id, summary, len(conversation), self._read_thread_summary(user_id, thread_id)[1]))
+            if not saved.rowcount:
+                raise RuntimeError("会话上下文已更新")
+
     def delete_thread_summary(self, user_id: str, thread_id: str) -> None:
         with closing(sqlite3.connect(self._db_path)) as conn, conn:
             conn.execute(
