@@ -7,6 +7,7 @@
   <title>助手原型 · livresse</title>
   <link rel="icon" href="assets/wing.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/assistant.css?v=1">
   <link rel="stylesheet" href="css/assistant-prototype.css">
   <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
   <script src="js/assistant-prototype.js" defer></script>
@@ -78,6 +79,7 @@
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11m-5.5-5.5h11"/></svg>
               </button>
               <p class="workspace-status" data-chat-status role="status"></p>
+              <select class="composer-model" data-chat-model aria-label="模型" hidden></select>
               <button class="composer-send" type="submit" aria-label="发送消息" disabled>
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5"></path></svg>
               </button>

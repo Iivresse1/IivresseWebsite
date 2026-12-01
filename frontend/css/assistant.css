@@ -1,0 +1,13 @@
+.composer-model {
+  flex: none;
+  max-width: 9rem;
+  height: 2rem;
+  padding: 0 .5rem;
+  border: 1px solid var(--assistant-line, #d8e2d8);
+  border-radius: 8px;
+  background: var(--composer-control, #eaf0eb);
+  color: var(--composer-ink, #20332b);
+  font-size: .75rem;
+}
+.composer-model:disabled { opacity: .6; cursor: default; }
+.composer-model:focus-visible { outline: 2px solid var(--green, #367d5d); outline-offset: 2px; }

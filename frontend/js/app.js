@@ -19,6 +19,7 @@ const chatImagePreview = chatForm.querySelector('[data-chat-image-preview]');
 const chatImageName = chatForm.querySelector('[data-chat-image-name]');
 const chatImageRemove = chatForm.querySelector('[data-chat-image-remove]');
 const chatVoice = chatForm.querySelector('[data-chat-voice]');
+const chatModel = chatForm.querySelector('[data-chat-model]');
 const chatMessages = document.querySelector('[data-chat-messages]');
 const chatEmpty = document.querySelector('[data-chat-empty]');
 const chatStatus = document.querySelector('[data-chat-status]');
@@ -44,6 +45,7 @@ let threadTitles = {};
 let archivedThreads = new Set();
 const deletingThreads = new Set();
 let chatImageData = '';
+let chatModelRevision = 0;
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 const chatRecognition = SpeechRecognition ? new SpeechRecognition() : null;
 
@@ -355,6 +357,7 @@ function updateChatControls() {
   chatImageAdd.disabled = waiting;
   chatImageRemove.disabled = waiting;
   chatVoice.disabled = !chatRecognition || waiting;
+  chatModel.disabled = waiting || Boolean(activeChat.confirmation);
   for (const button of activeChat.confirmation?.buttons ?? []) button.disabled = waiting;
   for (const button of chatThreads.querySelectorAll('[data-chat-delete]')) {
     const id = button.dataset.chatDelete;
@@ -374,6 +377,8 @@ function renderChatThreads() {
   ];
   for (const [index, { id, session, title }] of entries.entries()) {
     if (archivedThreads.has(id) !== showArchived || !title.toLowerCase().includes(query)) continue;
+    const linked = session || chatsByThreadId.get(id);
+    if (linked?.model) setChatModel(linked, linked.model);
     const row = document.createElement('div');
     row.className = 'assistant-thread-row';
     const face = document.createElement('div');
@@ -518,6 +523,8 @@ async function syncChatThreads(currentAccount, selection = 'keep') {
     const legacy = new Set(JSON.parse(localStorage.getItem(archiveKey) || '[]'));
     for (const thread of threads) {
       if (account !== currentAccount || revision !== chatThreadRevision) return;
+      const known = chatsByThreadId.get(thread.id);
+      if (known && known.model !== thread.model) setChatModel(known, thread.model);
       if (thread.archived !== null || !legacy.has(thread.id)) continue;
       await requestApi(`/api/chat/${thread.id}`, {
         method: 'PATCH', body: { archived: true }, chatAccount: userId
@@ -560,7 +567,7 @@ async function syncChatThreads(currentAccount, selection = 'keep') {
 
 function createChatSession(threadId = null) {
   return {
-    threadId, title: '', pageMessages: [], bubbleMessages: [], confirmation: null,
+    threadId, title: '', model: '', pageMessages: [], bubbleMessages: [], confirmation: null,
     status: '', turn: null, failed: false, loading: false, loaded: !threadId,
   };
 }
@@ -572,6 +579,43 @@ function chatTitle(text) {
 function setChatStatus(session, status) {
   session.status = status;
   if (activeChat === session) chatStatus.textContent = status;
+}
+
+function setChatModel(session, model = '') {
+  session.model = model || '';
+  if (activeChat === session) chatModel.value = session.model;
+}
+
+function loadChatModels(currentAccount) {
+  const current = ++chatModelRevision;
+  if (!currentAccount) {
+    chatModel.replaceChildren();
+    chatModel.hidden = true;
+    return Promise.resolve();
+  }
+  return requestApi('/api/chat/models', { chatAccount: currentAccount?.user_id }).then((catalog) => {
+    if (current !== chatModelRevision) return;
+    const custom = catalog.custom_model || '';
+    const currentPool = catalog.pool_current || '';
+    const selected = activeChat?.model || '';
+    const defaultLabel = custom || (currentPool ? `默认 · ${currentPool}` : '默认模型');
+    const options = [
+      { value: '', label: defaultLabel },
+      ...catalog.models.filter((id) => id !== selected).map((id) => ({ value: id, label: id })),
+    ];
+    if (selected && !options.some(({ value }) => value === selected)) {
+      options.push({ value: selected, label: selected });
+    }
+    chatModel.replaceChildren(...options.map(({ value, label }) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    chatModel.value = selected;
+    chatModel.hidden = false;
+    updateChatControls();
+  }).catch(() => {});
 }
 
 function registerThread(session, id) {
@@ -651,6 +695,7 @@ async function openChatSession(session, remember = true) {
   clearChatImage();
   chatRecognition?.abort();
   helperInput.value = '';
+  chatModel.value = session.model;
   session.loading = Boolean(id && !session.loaded);
   setChatStatus(session, session.loading ? '正在读取会话…' : session.status);
   renderChatThreads();
@@ -738,7 +783,7 @@ async function sendChat(input) {
     pendingChats.add(session);
   }
   appendChatMessage(session, 'user', text, image);
-  const payload = { message: text, thread_id: session.threadId, ...(image && { image }) };
+  const payload = { message: text, thread_id: session.threadId, model: session.model, ...(image && { image }) };
   await runChatTurn(session, payload, { input, imageName });
 }
 
@@ -798,6 +843,7 @@ async function runChatTurn(session, payload, { input, imageName } = {}) {
     if (!ownsTurn()) return;
     for (const activity of activities) activity.finish();
     if (session.confirmation) clearConfirmation();
+    if (terminal.model !== undefined) setChatModel(session, terminal.model || payload.model);
     if (terminal.todo_created === true) loadTodos();
     appendChatLinks(bodies[0]);
     if (terminal.type === 'todo_confirmation') {
@@ -814,6 +860,7 @@ async function runChatTurn(session, payload, { input, imageName } = {}) {
   } catch (error) {
     if (!ownsTurn()) return;
     if (error.status === 401) {
+      setChatModel(session, payload.model);
       applyAccount({ authenticated: false });
       document.querySelector('.account-link[href="#sign-in"]').click();
       return;
@@ -831,6 +878,7 @@ async function runChatTurn(session, payload, { input, imageName } = {}) {
       body.append(notice);
     }
     setChatStatus(session, error.message);
+    if ([409, 500].includes(error.status)) setChatModel(session, payload.model);
     if (session.confirmation && [404, 409, 500].includes(error.status)) {
       try {
         const latest = await getChatConfirmation(session.threadId, currentAccount);
@@ -879,6 +927,7 @@ function applyAccount(session) {
     .forEach((link) => { link.hidden = Boolean(account); });
   document.querySelector('[data-auth-logout]').hidden = !account;
   document.dispatchEvent(new Event('accountchange'));
+  loadChatModels(account);
 }
 
 window.addEventListener('focus', async () => {
@@ -1096,6 +1145,8 @@ chatArchive.addEventListener('click', () => {
   renderChatThreads();
 });
 updateChatControls();
+chatModel?.addEventListener('change', () => setChatModel(activeChat, chatModel.value));
+loadChatModels(account);
 chatForm.addEventListener('pointerdown', () => chatForm.classList.add('composer-pointer-focus'));
 chatSearch.closest('.assistant-search').addEventListener('pointerdown', () => chatSearch.classList.add('search-pointer-focus'));
 document.addEventListener('keydown', (event) => {

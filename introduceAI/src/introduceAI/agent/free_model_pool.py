@@ -19,6 +19,20 @@ class FreePoolUnavailable(RuntimeError):
     """当前免费池没有满足本轮能力要求的可用模型。"""
 
 
+class _SelectedPool:
+    """把免费池目录限制到单个已选模型。"""
+
+    def __init__(self, pool, entry: dict) -> None:
+        self.base_url = pool.base_url
+        self.api_key = pool.api_key
+        self.headers = pool.headers
+        self._entry = entry
+
+    def select(self):
+        """返回切换时用户明确选定的模型。"""
+        return self._entry
+
+
 class FreeModelPool:
     """在单个模块内管理免费目录、健康检测与当前模型调用。"""
 
@@ -145,6 +159,37 @@ class FreeModelPool:
                 break
             except APIError as error:
                 item['error'] = type(error).__name__
+
+    def available_models(self):
+        """返回最近一次检测的可用模型标识。"""
+        self.check_once(only_if_stale=True)
+        with self._lock:
+            return [entry["id"] for entry in self._available]
+
+    def current_model(self):
+        """返回当前优先选用的模型标识。"""
+        try:
+            return self.select()["id"]
+        except FreePoolUnavailable:
+            return ""
+
+    def selected_model(self, model_id: str):
+        """返回指定可用模型的调用适配器。"""
+        self.check_once(only_if_stale=True)
+        with self._lock:
+            entry = next((item for item in self._available if item["id"] == model_id), None)
+        if entry is None:
+            raise FreePoolUnavailable("模型不在可用列表中")
+        model = FreePoolChatOpenAI(
+            model=model_id,
+            api_key=self.api_key or "anonymous",
+            base_url=self.base_url,
+            timeout=self.timeout,
+            max_retries=0,
+            use_responses_api=False,
+        )
+        model._pool = _SelectedPool(self, entry)
+        return model
 
     def select(self):
         """从已检测模型中选择支持结构化工具调用的模型。"""
