@@ -7,12 +7,12 @@
   <meta name="description" content="livresse | Websites — projects, experiments, games, and notes on making things for the web.">
   <title>livresse | Websites</title>
   <link rel="icon" href="assets/wing.svg?v=solid" type="image/svg+xml" sizes="any">
-  <link rel="stylesheet" href="css/style.css?v=leisure2">
-  <link rel="stylesheet" href="css/assistant.css?v=2">
+  <link rel="stylesheet" href="css/style.css?v=pr9">
+  <link rel="stylesheet" href="css/assistant.css?v=3">
   <script src="js/api.js?v=3" defer></script>
   <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
   <script src="js/swipe-row.js" defer></script>
-  <script src="js/app.js?v=leisure2" defer></script>
+  <script src="js/app.js?v=chat-model" defer></script>
   <script src="js/todos.js" defer></script>
 </head>
 <body>
@@ -29,7 +29,7 @@
         <div class="site-nav-viewport" data-nav-scroll>
           <nav class="site-nav" aria-label="Primary navigation">
             <a href="#home" data-view="home" aria-current="page">Home</a>
-            <a href="#assistant" data-view="assistant">ASSIATANT</a>
+            <a href="#assistant" data-view="assistant">ASSISTANT</a>
             <a href="#plan" data-view="plan">PLAN</a>
             <a href="#leisure" data-view="leisure">GAME</a>
           </nav>
@@ -207,10 +207,12 @@
 
   <dialog class="auth-dialog assistant-settings-dialog" id="assistant-settings" aria-labelledby="assistant-settings-title" lang="zh-CN">
     <section class="auth-main">
-      <button class="auth-close" type="button" data-settings-close aria-label="关闭助手设置">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
-      </button>
-      <h2 id="assistant-settings-title">助手设置</h2>
+      <header class="assistant-settings-header">
+        <button class="auth-close" type="button" data-settings-close aria-label="关闭助手设置">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>
+        </button>
+        <h2 id="assistant-settings-title">助手设置</h2>
+      </header>
       <p class="settings-status" data-settings-status role="status"></p>
       <form class="auth-form" data-settings-form hidden>
         <fieldset>

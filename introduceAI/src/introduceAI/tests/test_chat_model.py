@@ -107,8 +107,11 @@ class ChatModelTests(TestCase):
         selected = ChatModel()
         with patch.object(self.pool, "selected_model", return_value=selected), \
              patch.object(controller.Memory, "compact_thread_summary") as compact:
+            changed = self.client.patch(f"/api/chat/{thread_id}", json={"model": "model-b"})
+            self.assertEqual(changed.status_code, 204, changed.text)
+            self.assertEqual(self.client.get("/api/chat").json()[0]["model"], "model-b")
             second = self.client.post("/api/chat", json={
-                "thread_id": thread_id, "message": "第二轮", "model": "model-b",
+                "thread_id": thread_id, "message": "第二轮",
             })
         self.assertEqual(second.status_code, 200, second.text)
         self.assertEqual(second.json()["model"], "model-b")
@@ -123,14 +126,12 @@ class ChatModelTests(TestCase):
         with patch.object(self.pool, "selected_model", return_value=selected):
             first = self.client.post("/api/chat", json={"message": "保留旧模型", "model": "model-a"})
         thread_id = first.json()["thread_id"]
-        with patch.object(controller, "FreePoolChatOpenAI", return_value=ChatModel()), \
+        with patch.object(self.pool, "selected_model", return_value=selected), \
              patch.object(
                 controller.Memory, "compact_thread_summary",
                 side_effect=RuntimeError("compaction failed"),
              ):
-            second = self.client.post("/api/chat", json={
-                "thread_id": thread_id, "message": "尝试切换", "model": "model-b",
-            })
+            second = self.client.patch(f"/api/chat/{thread_id}", json={"model": "model-b"})
         self.assertEqual(second.status_code, 500, second.text)
         self.assertEqual(self.client.get("/api/chat").json()[0]["model"], "model-a")
 

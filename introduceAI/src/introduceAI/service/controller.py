@@ -31,7 +31,7 @@ from agent.graph.todo_confirmation import (
 )
 from agent.graph.workflow import build_workflow
 from agent.core.llm import FreePoolChatOpenAI, create_model
-from agent.free_model_pool import FreePoolUnavailable
+from agent.free_model_pool import FreeModelPool, FreePoolUnavailable
 from agent.memory.memory import Memory, PreferenceKey
 from agent.observability import configure_telemetry, observed_span, observed_turn
 from agent.RAG.knowledege import KnowledgeBase
@@ -62,7 +62,7 @@ class ChatInput(BaseModel):
 
     message:MessageText=""
     thread_id:UUID|None=None
-    model:ChatModelID=""
+    model:ChatModelID|None=None
     image:ChatImage|None=None
 
     todo_decision:TodoDecision|None=None
@@ -92,7 +92,8 @@ class ChatOutput(BaseModel):
 class ChatThreadUpdate(BaseModel):
     """设置会话的归档状态。"""
 
-    archived:bool
+    archived:bool|None=None
+    model:ChatModelID|None=None
 
 
 class MemoryInput(BaseModel):
@@ -143,6 +144,7 @@ async def lifespan(app:FastAPI):
 
     tracer_provider,meter_provider=configure_telemetry()
     model=None
+    separate_pool=None
     try:
         model=create_model()
         embeddings=OpenAIEmbeddings(
@@ -162,7 +164,9 @@ async def lifespan(app:FastAPI):
         app.state.tavily_key=tavily_key
         app.state.default_model_source="free_pool" if isinstance(model,FreePoolChatOpenAI) else "server"
         app.state.default_model=model
-        app.state.free_pool=model.pool if isinstance(model,FreePoolChatOpenAI) else None
+        if not isinstance(model,FreePoolChatOpenAI):
+            separate_pool=FreeModelPool.from_environment()
+        app.state.free_pool=model.pool if isinstance(model,FreePoolChatOpenAI) else separate_pool
         app.state.knowledge=knowledge
         if tavily_key:
             tools.append(create_web_search(tavily_key))
@@ -205,6 +209,8 @@ async def lifespan(app:FastAPI):
     finally:
         if isinstance(model,FreePoolChatOpenAI):
             await model.aclose()
+        if separate_pool is not None:
+            separate_pool.close()
         meter_provider.shutdown()
         tracer_provider.shutdown()
 
@@ -249,7 +255,11 @@ def chat_model(app_state,settings,selected_model=""):
             model=app_state.free_pool.selected_model(selected_model)
         except FreePoolUnavailable:
             raise HTTPException(400,"模型不在可用列表中") from None
-        yield model
+        try:
+            yield model
+        finally:
+            if isinstance(model,FreePoolChatOpenAI):
+                model.root_client.close()
         return
     with httpx.Client(trust_env=False,event_hooks={"request":[pin_public_request]}) as client:
         yield account_model(name,base_url,api_key,client)
@@ -278,16 +288,10 @@ def chat_catalog(app_state,settings):
     """返回账号默认模型和免费池可用模型。"""
     name,_,_,_=settings
     return {
-        "custom_model":name,
+        "custom_model":name or (getattr(app_state.default_model,"model_name","") if app_state.default_model_source == "server" else ""),
         "pool_current":app_state.free_pool.current_model() if app_state.free_pool else "",
         "models":app_state.free_pool.available_models() if app_state.free_pool else [],
     }
-
-
-@app.get("/api/chat/models")
-def list_chat_models(request:Request,user_id:UserId)->dict:
-    """读取会话模型选择目录。"""
-    return chat_catalog(request.app.state,request.app.state.assistant_settings.read(user_id))
 
 
 def read_chat_model(app_state,thread_key:str)->str:
@@ -318,6 +322,16 @@ def compact_for_model_change(app_state,user_id:str,thread_key:str,thread_id:str,
         )
 
 
+def change_chat_model(app_state,user_id:str,thread_key:str,thread_id:UUID,saved_model:str,selected_model:str,settings)->None:
+    if pending_todo_confirmation(app_state.todo_workflow,thread_key) is not None:
+        raise HTTPException(409,"请先处理本会话中待确认的待办。")
+    try:
+        compact_for_model_change(app_state,user_id,thread_key,str(thread_id),saved_model,settings)
+    except Exception as error:
+        raise HTTPException(500,"压缩上下文失败，已保留原模型。") from error
+    save_chat_model(app_state,thread_key,selected_model)
+
+
 def chat_user_id(user_id:UserId,x_chat_account:Annotated[str|None,Header()]=None)->str:
     """确保浏览器页面使用的账号与当前登录 Cookie 一致。"""
     if x_chat_account is not None and x_chat_account != user_id:
@@ -326,6 +340,12 @@ def chat_user_id(user_id:UserId,x_chat_account:Annotated[str|None,Header()]=None
 
 
 ChatUserId=Annotated[str,Depends(chat_user_id)]
+
+
+@app.get("/api/chat/models")
+def list_chat_models(request:Request,user_id:ChatUserId)->dict:
+    """读取会话模型选择目录。"""
+    return chat_catalog(request.app.state,request.app.state.assistant_settings.read(user_id))
 
 
 @app.post("/api/chat",response_model=ChatOutput,response_model_exclude_unset=True)
@@ -423,13 +443,10 @@ def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,stream_
                 message=HumanMessage(content=content,id=str(uuid4()))
                 settings=app_state.assistant_settings.read(user_id)
                 saved_model=read_chat_model(app_state,thread_key)
-                selected_model=body.model
-                if saved_model != selected_model:
-                    compact_for_model_change(
-                        app_state,user_id,thread_key,str(thread_id),saved_model,settings,
-                    )
-                    save_chat_model(app_state,thread_key,selected_model)
+                selected_model=saved_model if body.model is None else body.model
                 with chat_model(app_state,settings,selected_model) as model:
+                    if saved_model != selected_model:
+                        change_chat_model(app_state,user_id,thread_key,thread_id,saved_model,selected_model,settings)
                     workflow=chat_workflow(app_state,settings,model,selected_model)
                     context={"user_id":user_id,"thread_id":str(thread_id)}
                     if stream_chunks is not None:
@@ -572,16 +589,33 @@ def list_chat_threads(request:Request,user_id:ChatUserId)->list[dict]:
 
 @app.patch("/api/chat/{thread_id}",status_code=204)
 def archive_chat_thread(thread_id:UUID,body:ChatThreadUpdate,request:Request,user_id:ChatUserId)->Response:
-    """更新当前账号所属会话的归档状态。"""
+    """更新当前账号所属会话的归档状态或模型。"""
+    if (body.archived is None) == (body.model is None):
+        raise HTTPException(422,"请指定归档状态或模型。")
+    app_state=request.app.state
     thread_key=json.dumps([user_id,str(thread_id)],ensure_ascii=False)
-    with request.app.state.checkpointer.cursor() as cursor:
-        cursor.execute("""
-            INSERT INTO chat_threads(thread_id,archived)
-            SELECT thread_id, ? FROM checkpoints WHERE thread_id=? AND checkpoint_ns='' LIMIT 1
-            ON CONFLICT(thread_id) DO UPDATE SET archived=excluded.archived
-        """,(body.archived,thread_key))
-        if cursor.rowcount == 0:
-            raise HTTPException(404,"会话不存在")
+    if body.model is not None:
+        with claim_chat_thread(app_state,thread_key):
+            with app_state.checkpointer.cursor() as cursor:
+                exists=cursor.execute(
+                    "SELECT 1 FROM checkpoints WHERE thread_id=? AND checkpoint_ns='' LIMIT 1",(thread_key,),
+                ).fetchone()
+            if not exists:
+                raise HTTPException(404,"会话不存在")
+            saved_model=read_chat_model(app_state,thread_key)
+            if saved_model != body.model:
+                settings=app_state.assistant_settings.read(user_id)
+                with chat_model(app_state,settings,body.model):
+                    change_chat_model(app_state,user_id,thread_key,thread_id,saved_model,body.model,settings)
+    else:
+        with app_state.checkpointer.cursor() as cursor:
+            cursor.execute("""
+                INSERT INTO chat_threads(thread_id,archived)
+                SELECT thread_id, ? FROM checkpoints WHERE thread_id=? AND checkpoint_ns='' LIMIT 1
+                ON CONFLICT(thread_id) DO UPDATE SET archived=excluded.archived
+            """,(body.archived,thread_key))
+            if cursor.rowcount == 0:
+                raise HTTPException(404,"会话不存在")
     return Response(status_code=204)
 
 

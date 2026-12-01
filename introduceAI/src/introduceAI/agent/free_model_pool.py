@@ -175,6 +175,8 @@ class FreeModelPool:
 
     def selected_model(self, model_id: str):
         """返回指定可用模型的调用适配器。"""
+        from agent.core.llm import FreePoolChatOpenAI
+
         self.check_once(only_if_stale=True)
         with self._lock:
             entry = next((item for item in self._available if item["id"] == model_id), None)
