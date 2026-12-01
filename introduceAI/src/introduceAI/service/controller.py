@@ -255,11 +255,7 @@ def chat_model(app_state,settings,selected_model=""):
             model=app_state.free_pool.selected_model(selected_model)
         except FreePoolUnavailable:
             raise HTTPException(400,"模型不在可用列表中") from None
-        try:
-            yield model
-        finally:
-            if isinstance(model,FreePoolChatOpenAI):
-                model.root_client.close()
+        yield model
         return
     with httpx.Client(trust_env=False,event_hooks={"request":[pin_public_request]}) as client:
         yield account_model(name,base_url,api_key,client)
