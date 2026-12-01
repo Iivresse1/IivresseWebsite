@@ -1,11 +1,19 @@
 # IntroduceAI Linux 部署
 
-适用于 Ubuntu 或 Debian 的 Linux 服务器。在目标机器的上传目录执行以下命令。首次启动需要网络访问 uv、Python 和依赖下载源。
+适用于 Ubuntu 或 Debian 的 Linux 服务器。发布前先提交代码，再从指定提交生成部署包。
+
+```sh
+git archive --format=tar.gz --output=introduceai-linux.tar.gz HEAD
+```
+
+只上传生成的归档。归档规则排除 `.env` 和 `.env.*` 配置，保留 `.env.example` 模板。在目标机器的上传目录执行以下命令。首次启动需要网络访问 uv、Python 和依赖下载源。
 
 ```bash
 install -d -m 700 introduceai
 tar -xzf introduceai-linux.tar.gz -C introduceai
 cd introduceai
+test -e introduceAI/src/introduceAI/.env || install -m 600 deploy/.env.example introduceAI/src/introduceAI/.env
+# 首次部署时在服务器上填写环境变量，再启动服务。
 bash start.sh
 ```
 
@@ -25,4 +33,6 @@ Leisure 的五子棋房间联机由独立的 Node.js 服务提供。生产部署
 
 在精简的 Ubuntu 或 Debian 环境中，可先执行 sudo apt-get install -y ca-certificates curl。若需要预装依赖以供 systemd 使用，运行 bash start.sh --install-only。deploy/ 里的 systemd 和 Nginx 模板使用 /opt/introduceai 和服务账号 introduceai，公网长期运行可在 Nginx 上配置 HTTPS。
 
-包内 .env 位于 introduceAI/src/introduceAI/.env，包含现用配置，需要私下传输。更新旧实例前先备份服务端的 .env 和 data/。应用会创建本地数据库。归档带有空的 knowledge/ 目录，站点公开资料可放到该目录。
+在服务器上填写站点专用的 Embedding 等运行配置，并保留站点的免费模型池。更新旧实例时复用服务端已有的 `.env` 和 `data/`，首次部署的配置命令只运行一次。
+
+个人 OpenAI 兼容模型在登录后通过「助手 → 设置」填写。模型 ID、接口地址和 API Key 随账号保存在 `accounts.sqlite` 的 `assistant_settings` 表，对应当前账号的用户 ID。生产站点用免费模型池作为默认聊天模型，个人账号凭据放在账号设置中。
