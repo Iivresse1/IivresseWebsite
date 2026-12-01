@@ -35,7 +35,7 @@ class Verifier:
                todo_list:Sequence[str],
                result:LoopResult)->Judge:
 
-        """对照会话，todolist以及工具结果复核候选回复"""
+        """对照会话，todolist以及工具结果复核执行回复"""
 
         images=[]
         conversation=[]
@@ -52,7 +52,7 @@ class Verifier:
             conversation.append({"role":msg.type,"content":content})
         evidence={"conversation":conversation,
                   "todo_list":list(todo_list),
-                  "candidate_reply":result["candidate"].content,
+                  "reply":result["reply"].content,
                   "tool_results":[{"tool":res.name,
                                  "status":res.status,
                                  "content":res.content}

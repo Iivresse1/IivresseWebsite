@@ -1,10 +1,10 @@
-import re
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Literal, TypedDict
 from uuid import uuid4
 
 from langchain.agents.middleware import HumanInTheLoopMiddleware
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import Command
@@ -46,12 +46,12 @@ class TodoState(MessagesState):
     intake_message: HumanMessage
 
 
-TODO_KEYWORDS = re.compile(r"待办|\bto[ -]?do\b", re.IGNORECASE)
-
 TODO_ALREADY_HANDLED = "待办确认已处理。"
+
 
 INTAKE_PROMPT = """你负责判断用户当前这轮是否明确要求新建一条个人计划待办。
 只有明确要求新增，或用户正在补充刚才助手明确追问的新建请求，才使用 create。
+当前用户要求记录前文的计划时，用会话上下文解析指代，复用用户已明确给出的事项和时间。
 问用法、讨论、转述、引用、否定、查询或修改已有待办一律使用 ordinary。
 批量请求、缺少具体标题或指定时间有歧义时使用 clarify 并用中文提出一个澄清问题。
 只有标题也可新增。title 只包含待办事项。没有安排日就让 date 为空。
@@ -60,13 +60,12 @@ deadline 可以是日期或完整日期时间。区分安排与截止，不为�
 使用北京时间，根据当前日期换算相对日期。只使用用户明确给出的安排。"""
 
 
-def read_todo_intent(model, current: HumanMessage, followup: list) -> TodoIntake:
-    """只提取当前的显式创建意图，允许回答上一轮待办澄清。"""
+def read_todo_intent(model, messages: Sequence[BaseMessage]) -> TodoIntake:
+    """判断当前消息是否要求新增，并从同一会话解析已有的计划字段。"""
     today = datetime.now(TIMEZONE).date().isoformat()
     prompt = SystemMessage(content=f"{INTAKE_PROMPT}\n今天的北京时间日期为 {today}。")
-    message = HumanMessage(content=current.text)
     result = model.with_structured_output(TodoIntake, method="function_calling").invoke(
-        [prompt, *followup, message]
+        [prompt, *messages]
     )
     return TodoIntake.model_validate(result)
 
@@ -111,7 +110,7 @@ def start_todo_confirmation(
     workflow.invoke(
         {
             "messages": [AIMessage(content="", tool_calls=[call])],
-            "intake_message": message.model_copy(update={"id": f"todo-intake:{request_id}"}),
+            "intake_message": message,
         },
         config=todo_config(thread_key),
         durability="sync",
