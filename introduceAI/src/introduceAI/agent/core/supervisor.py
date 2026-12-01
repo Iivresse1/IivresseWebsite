@@ -33,6 +33,9 @@ class Dispatch(BaseModel):
         description="直接回答、通用执行、资料查询、并行拆分或新增个人待办"
     )
     todo_list: Literal["general","research","action"]=Field(description="任务清单")
+    allow_notepad_write: bool = Field(
+        default=False, description="仅当用户本轮明确要求保存或覆盖 Notepad 笔记时为 true"
+    )
 
 
 class Supervisor:

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
 
@@ -24,6 +24,7 @@ CREATE_MESSAGE = "帮我加个待办，整理周报"
 QUESTION = "怎么新增待办？"
 PLAN = "我的计划是周五整理周报。"
 ADD_PLAN = "把这个加成待办。"
+SAVE_NOTE = "把周五整理周报保存到笔记"
 EXECUTOR_REQUESTS = {"综合回答": "primary", "查证资料": "research", "并行分析": "parallel"}
 
 
@@ -32,8 +33,20 @@ class ChatModel(BaseChatModel):
     def _llm_type(self):
         return "todo-acceptance"
 
+    def bind_tools(self, tools, **kwargs):
+        return self
+
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        reply = AIMessage(content="你可以在计划待办页面新增事项。")
+        last = messages[-1]
+        if isinstance(last, ToolMessage) and last.name == "notepad_tool":
+            reply = AIMessage(content=last.text)
+        elif last.text == SAVE_NOTE:
+            reply = AIMessage(content="", tool_calls=[{
+                "name": "notepad_tool", "id": "save-note",
+                "args": {"action": "save", "title": "周报计划", "content": "周五整理周报"},
+            }])
+        else:
+            reply = AIMessage(content="你可以在计划待办页面新增事项。")
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
     def with_structured_output(self, schema, *, include_raw=False, **kwargs):
@@ -42,6 +55,8 @@ class ChatModel(BaseChatModel):
                 text = messages[-1].text
                 if text in (CREATE_MESSAGE, ADD_PLAN):
                     parsed = schema(executor="todo", todo_list="action")
+                elif text == SAVE_NOTE:
+                    parsed = schema(executor="primary", todo_list="action", allow_notepad_write=True)
                 else:
                     parsed = schema(executor=EXECUTOR_REQUESTS.get(text, "simple"), todo_list="general")
             elif schema.__name__ == "TodoIntake":
@@ -224,6 +239,11 @@ class ChatTodoTests(TestCase):
                     self.assertEqual(response.status_code, 200, response.text)
                     answer = "执行回复" if executor == "primary" else "复核后的回复"
                     self.assertEqual(response.json()["answer"], answer)
+
+    def test_primary_can_use_notepad_for_explicit_save(self):
+        response = self.client.post("/api/chat", json={"message": SAVE_NOTE})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(json.loads(response.json()["answer"]), {"title": "周报计划", "status": "saved"})
 
     def test_streams_for_distinct_threads_can_overlap(self):
         messages = ("并行测试 A", "并行测试 B")

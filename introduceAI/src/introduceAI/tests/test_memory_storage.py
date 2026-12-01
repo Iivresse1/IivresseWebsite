@@ -43,7 +43,7 @@ class MemoryStorageTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             memory = Memory(Path(directory) / "memory.sqlite")
             notepad = create_notepad(memory)
-            context = {"user_id": "alice"}
+            context = {"user_id": "alice", "allow_notepad_write": True}
             with patch("tools.notepad_tool.get_runtime", return_value=SimpleNamespace(context=context)):
                 self.assertEqual(notepad.invoke({"action": "save", "title": " Plan ", "content": "old"}),
                                  {"title": "Plan", "status": "saved"})
@@ -55,6 +55,12 @@ class MemoryStorageTest(unittest.TestCase):
                 projected = memory.messages_with_memory("alice", "chat", [HumanMessage("Hi")], {})
                 self.assertIn("Plan", projected[0].text)
                 self.assertNotIn("private body", projected[0].text)
+                context["allow_notepad_write"] = False
+                self.assertEqual(
+                    notepad.invoke({"action": "save", "title": "Plan", "content": "overwrite"}),
+                    {"title": "Plan", "status": "write_not_allowed"},
+                )
+                self.assertEqual(memory.read_notepad("alice", "Plan"), "private body")
                 context["user_id"] = "bob"
                 self.assertEqual(notepad.invoke({"action": "read", "title": "Plan"}),
                                  {"title": "Plan", "status": "not_found"})

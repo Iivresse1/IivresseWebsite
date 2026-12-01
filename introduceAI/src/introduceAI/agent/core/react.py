@@ -29,6 +29,7 @@ class ReactContext(TypedDict):
 
     activity:Callable[[dict],None]|None
     user_id:str|None
+    allow_notepad_write:bool
 
 
 class React:
@@ -58,7 +59,9 @@ class React:
         todo_list: Sequence[str],
         review_feedback: str = "", *,stream_chunks:list[str]|None=None,
         activity:Callable[[dict],None]|None=None,
-        user_id:str|None=None) -> LoopResult:
+        user_id:str|None=None,
+        allow_notepad_write:bool=False,
+    ) -> LoopResult:
         """按任务清单和复核反馈执行本轮请求。"""
         
         checklist = "\n".join(todo_list)
@@ -68,7 +71,7 @@ class React:
 
         inputs = [SystemMessage(content=instructions), *messages]
         config={"recursion_limit":20}
-        context={"activity":activity,"user_id":user_id}
+        context={"activity":activity,"user_id":user_id,"allow_notepad_write":allow_notepad_write}
         if stream_chunks is None:
             outputs=self._agent.invoke({"messages":inputs},config=config,context=context)
         else:

@@ -10,7 +10,7 @@ SUPERVISOR_PROMPT = """
 派发和选择任务清单时考虑本轮适用的协作约定，以用户本轮明确要求为准。
 用户本轮明确要求新增个人待办，或正在回答新增待办的澄清问题时，选择 todo 和 action。
 结合前文理解“这个安排”等指代。只讨论计划、询问功能或查询已有待办时按普通请求派发。
-读取、列出或保存用户的 Notepad 笔记时选择 primary。
+读取或列出用户的 Notepad 笔记时选择 primary 和 general。用户本轮明确要求保存或覆盖笔记时选择 primary 和 action。
 """
 
 PARALLEL_PLAN_PROMPT = """
