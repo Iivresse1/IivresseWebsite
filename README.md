@@ -68,6 +68,12 @@ uv run --locked uvicorn service.demo:app --host 127.0.0.1 --port 8000 --workers 
 
 服务会创建 `data/`，其中的 SQLite 文件保存账号、助手设置、待办和会话等数据。可用 `INTRODUCEAI_KNOWLEDGE_DIR` 和 `INTRODUCEAI_DATA_DIR` 指定对应目录。
 
+### 助手追踪
+
+LangSmith 接入使用 `LANGSMITH_ENDPOINT`、`LANGSMITH_API_KEY` 和可选的 `LANGSMITH_PROJECT`。每轮对话导出一个 trace，记录模型调用、工具调用及公开资料库检索。可按根记录的 `otel_trace_id` 元数据查找接口返回的 `trace_id`。后台同步仅在失败时导出。
+
+追踪启用后会导出对话文本、模型消息、工具参数与结果、检索片段。单个输入或输出的 JSON 文本超过 12,000 字符时，记录预览和 `truncated` 标记。
+
 ## 项目目录
 
 ```text

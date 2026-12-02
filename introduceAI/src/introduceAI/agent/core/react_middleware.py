@@ -1,9 +1,8 @@
 from langchain.agents.middleware import wrap_model_call, wrap_tool_call
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
-from opentelemetry.trace import Status, StatusCode
 
 from agent.model_telemetry import observe_model_call
-from agent.observability import observed_span
+from agent.observability import observe_tool_call
 from tools.web_search_tools import WEB_SEARCH_TOOL, web_sources
 
 
@@ -32,7 +31,8 @@ def trace_model_calls(role: str):
 
     @wrap_model_call
     def trace_model(request, handler):
-        return observe_model_call(role, lambda: handler(request), last_reply)
+        messages = [request.system_message, *request.messages] if request.system_message else request.messages
+        return observe_model_call(role, messages, lambda: handler(request), last_reply)
 
     return trace_model
 
@@ -66,15 +66,7 @@ def publish_tool_activity(request, handler):
         publish({**event, "status": status, "sources": sources})
 
 
-@wrap_tool_call
-def trace_tool_calls(request, handler):
-    with observed_span("agent.tool", attributes={"tool.name": tool_name(request)}) as span:
-        result = handler(request)
-        if isinstance(result, ToolMessage):
-            span.set_attribute("tool.status", result.status)
-            if result.status == "error":
-                span.set_status(Status(StatusCode.ERROR))
-        return result
+trace_tool_calls = wrap_tool_call(observe_tool_call)
 
 
 @wrap_tool_call

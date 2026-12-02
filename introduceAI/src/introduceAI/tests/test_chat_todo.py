@@ -12,7 +12,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from agent import observability
 from agent.core.react import React
 from service import controller
 from service.auth.accounts import Registration
@@ -142,6 +146,39 @@ class ChatTodoTests(TestCase):
             "thread_id": thread_id,
             "todo_decision": {"request_id": pending["request_id"], "decision": decision},
         }
+
+    def test_stream_trace_correlates_turn_model_and_approved_tool(self):
+        exporter = InMemorySpanExporter()
+        with patch.dict(os.environ, {"OTEL_SDK_DISABLED": "false"}):
+            provider = TracerProvider()
+            self.addCleanup(provider.shutdown)
+            provider.add_span_processor(SimpleSpanProcessor(exporter))
+            with patch.object(observability, "tracer", provider.get_tracer(__name__)):
+                response = self.client.post("/api/chat/stream", json={"message": CREATE_MESSAGE})
+                self.assertEqual(response.status_code, 200, response.text)
+                pending = json.loads(response.text.splitlines()[-1])
+                self.assertEqual(pending["type"], "todo_confirmation")
+                approval = self.client.post(
+                    "/api/chat", json=self.decision(pending["thread_id"], pending, "approve"),
+                )
+                self.assertEqual(approval.status_code, 200, approval.text)
+
+        spans = exporter.get_finished_spans()
+        turns = {f"{span.context.trace_id:032x}": span.attributes for span in spans if span.name == "agent.turn"}
+        pending_turn = turns[pending["trace_id"]]
+        self.assertEqual(pending_turn["outcome"], "pending_confirmation")
+        self.assertEqual(json.loads(pending_turn["metadata"])["otel_trace_id"], pending["trace_id"])
+        self.assertEqual(json.loads(pending_turn["input.value"])["question"], CREATE_MESSAGE)
+        self.assertEqual(turns[approval.json()["trace_id"]]["todo.request_id"], pending_turn["todo.request_id"])
+        intake = next(span for span in spans if span.attributes.get("role") == "todo.intake")
+        self.assertEqual(intake.attributes["openinference.span.kind"], "LLM")
+        self.assertEqual(f"{intake.context.trace_id:032x}", pending["trace_id"])
+        tool = next(span for span in spans if span.attributes.get("openinference.span.kind") == "TOOL")
+        self.assertEqual(tool.attributes["tool.call_id"], pending["request_id"])
+        self.assertEqual(json.loads(tool.attributes["input.value"])["title"], "整理周报")
+        self.assertEqual(json.loads(tool.attributes["output.value"])["status"], "success")
+        self.assertEqual(f"{tool.context.trace_id:032x}", approval.json()["trace_id"])
+        self.assertFalse(any(span.name in {"db.checkpoint", "db.memory_read"} for span in spans))
 
     def test_approval_saves_once_for_owner(self):
         initial_count = self.titles().count("整理周报")

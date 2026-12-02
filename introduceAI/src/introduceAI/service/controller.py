@@ -33,7 +33,7 @@ from agent.graph.workflow import build_workflow
 from agent.core.llm import FreePoolChatOpenAI, create_model
 from agent.free_model_pool import FreePoolUnavailable
 from agent.memory.memory import Memory, PreferenceKey
-from agent.observability import configure_telemetry, observed_span, observed_turn
+from agent.observability import configure_telemetry, observed_turn, record_trace_value
 from agent.RAG.knowledege import KnowledgeBase
 from service.assistant_settings import AssistantSettings, account_model, pin_public_request
 from service.assistant_settings import router as assistant_settings_router
@@ -99,18 +99,6 @@ class MemoryInput(BaseModel):
     value:PreferenceValue
 
 
-class ObservedSqliteSaver(SqliteSaver):
-    """给 SQLite 会话读写添加 DB span。"""
-
-    @contextmanager
-    def cursor(self,transaction:bool=True):
-        """记录检查点数据库操作及其事务。"""
-        with observed_span("db.checkpoint",attributes={"db.system.name":"sqlite"}):
-            with super().cursor(transaction=transaction) as cursor:
-                yield cursor
-
-
-
 def sync_knowledge(knowledge:KnowledgeBase,stop:Event,interval:float)->None:
     """启动后立即扫描资料，随后按间隔自动同步。"""
     while not stop.is_set():
@@ -163,7 +151,7 @@ async def lifespan(app:FastAPI):
         if tavily_key:
             tools.append(create_web_search(tavily_key))
 
-        with ObservedSqliteSaver.from_conn_string(str(data_dir/"checkpoints.sqlite")) as checkpointer:
+        with SqliteSaver.from_conn_string(str(data_dir/"checkpoints.sqlite")) as checkpointer:
             checkpointer.setup()
             with checkpointer.cursor() as cursor:
                 cursor.execute("""
@@ -349,15 +337,30 @@ def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,stream_
             {"type":"text","text":body.message or "请描述这张图片。"},
             {"type":"image_url","image_url":{"url":body.image}},
         ]
-    with observed_turn() as span:
-        trace_id=f"{span.get_span_context().trace_id:032x}"
+    with observed_turn() as (span, trace_id, finish):
+        if body.todo_decision is None:
+            record_trace_value(
+                span, "input", {"question": body.message, "has_image": bool(body.image)},
+            )
+        else:
+            decision = body.todo_decision
+            span.set_attribute("todo.request_id", decision.request_id)
+            record_trace_value(span, "input", {"decision": decision.decision})
+
+        def record_reply(output: ChatOutput) -> ChatOutput:
+            pending = output.todo_confirmation
+            if pending:
+                span.set_attribute("todo.request_id", pending.request_id)
+            finish(output.answer, pending=pending is not None)
+            return output
+
         try:
             app_state=request.app.state
             config={"configurable":{"thread_id":thread_key}}
             with claim_chat_thread(app_state,thread_key):
                 if body.todo_decision is not None:
                     result=handle_todo_decision(app_state,user_id,config,body.todo_decision)
-                    return ChatOutput(thread_id=thread_id,trace_id=trace_id,**result)
+                    return record_reply(ChatOutput(thread_id=thread_id,trace_id=trace_id,**result))
 
                 message=HumanMessage(content=content,id=str(uuid4()))
                 settings=app_state.assistant_settings.read(user_id)
@@ -383,11 +386,12 @@ def run_chat(body:ChatInput,request:Request,user_id:str,thread_id:UUID,*,stream_
                         raise HTTPException(409,detail={"message":"请先处理本会话中待确认的待办。"})
                     save_chat_title(app_state,thread_key,res["messages"])
             pending=res.get("todo_confirmation")
-            return ChatOutput(
+            return record_reply(ChatOutput(
                 answer="" if pending else res["messages"][-1].text,
                 thread_id=thread_id,trace_id=trace_id,todo_confirmation=pending,
-            )
-        except HTTPException:
+            ))
+        except HTTPException as error:
+            error.headers = {**(error.headers or {}), "X-Trace-Id": trace_id}
             raise
         except FreePoolUnavailable as error:
             raise HTTPException(503,detail={"message":str(error),"trace_id":trace_id}) from None
@@ -439,6 +443,7 @@ def stream_chat(body:ChatInput,request:Request,user_id:ChatUserId)->StreamingRes
                     publish({
                         "type":"todo_confirmation",
                         "thread_id":str(res.thread_id),
+                        "trace_id":res.trace_id,
                         **res.todo_confirmation.model_dump(),
                     })
                     return
@@ -450,7 +455,10 @@ def stream_chat(body:ChatInput,request:Request,user_id:ChatUserId)->StreamingRes
                     terminal["todo_created"]=True
                 publish(terminal)
             except HTTPException as error:
-                publish({"type":"error",**error.detail})
+                detail = error.detail if isinstance(error.detail, dict) else {"message": str(error.detail)}
+                if error.headers and "X-Trace-Id" in error.headers:
+                    detail = {**detail, "trace_id": error.headers["X-Trace-Id"]}
+                publish({"type":"error",**detail})
             finally:
                 publish(None)
 
