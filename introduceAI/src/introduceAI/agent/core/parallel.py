@@ -7,7 +7,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from agent.core.react import React
-from agent.model_telemetry import invoke_structured
+from agent.model_telemetry import invoke_structured, observe_model_call
 from agent.prompt.prompt import PARALLEL_PLAN_PROMPT, SUBAGENT_PROMPT
 
 SUBAGENT_WORKERS = ("jason", "wage", "muck")
@@ -128,9 +128,10 @@ class Parallel:
             f"以下是各子Agent的执行结果。请合并成一个最终回复，"
             f"保留各部分的关键信息和出处，解决冲突时说明差异。\n\n{evidence}"
         )
-        final=self._model.invoke([
-            SystemMessage(content=synthesis_prompt),*messages,
-        ])
+        synthesis_messages = [SystemMessage(content=synthesis_prompt), *messages]
+        final = observe_model_call(
+            "parallel.synthesis", synthesis_messages, lambda: self._model.invoke(synthesis_messages),
+        )
         if not isinstance(final,AIMessage):
             final=AIMessage(content=str(final))
 

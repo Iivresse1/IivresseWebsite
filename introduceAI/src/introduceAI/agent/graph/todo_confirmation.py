@@ -11,6 +11,8 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from agent.core.tool_registry import ToolRegistry
+from agent.model_telemetry import invoke_structured
+from agent.observability import observe_tool_call
 from service.todo.todos import TIMEZONE, TodoPreview, Todos, validate_todo
 from tools.todo_tool import CREATE_TODO_TOOL_NAME, create_todo_tool
 
@@ -64,10 +66,12 @@ def read_todo_intent(model, messages: Sequence[BaseMessage]) -> TodoIntake:
     """判断当前消息是否要求新增，并从同一会话解析已有的计划字段。"""
     today = datetime.now(TIMEZONE).date().isoformat()
     prompt = SystemMessage(content=f"{INTAKE_PROMPT}\n今天的北京时间日期为 {today}。")
-    result = model.with_structured_output(TodoIntake, method="function_calling").invoke(
-        [prompt, *messages]
+    return invoke_structured(
+        model.with_structured_output(TodoIntake, method="function_calling", include_raw=True),
+        [prompt, *messages],
+        role="todo.intake",
+        result_type=TodoIntake,
     )
-    return TodoIntake.model_validate(result)
 
 
 def prepare_todo(intake: TodoIntake) -> TodoPreview:
@@ -95,7 +99,9 @@ def build_todo_workflow(checkpointer, todos: Todos):
 
     graph = StateGraph(TodoState, context_schema=TodoContext)
     graph.add_node("review", approval.after_model)
-    graph.add_node("create", ToolNode(registry.all_tools(), handle_tool_errors=False))
+    graph.add_node("create", ToolNode(
+        registry.all_tools(), handle_tool_errors=False, wrap_tool_call=observe_tool_call,
+    ))
     graph.add_edge(START, "review")
     graph.add_conditional_edges("review", route_review, [END, "create"])
     graph.add_edge("create", END)

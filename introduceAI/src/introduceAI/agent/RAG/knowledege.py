@@ -8,7 +8,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from markitdown import MarkItDown
 
-from agent.observability import observed_span, record_llm_usage
+from agent.model_telemetry import observe_model_call
+from agent.observability import observed_span, record_trace_value
 
 class KnowledgeBase:
 
@@ -80,11 +81,15 @@ class KnowledgeBase:
 
     def search(self,query:str,question:str,*,model=None)->list[dict[str,str]]:
         """用原始问题决定 HyDE，用工具查询词和扩展查询召回资料。"""
-        with observed_span("rag.retrieve",attributes={"rag.source":"project_kb"}) as span:
+        with observed_span("rag.retrieve", attributes={
+            "openinference.span.kind": "RETRIEVER", "rag.source": "project_kb",
+        }) as span:
+            record_trace_value(span, "input", {"query": query, "question": question})
             rows,matrix,summary_vector=self._snapshot
             span.set_attribute("rag.hyde_threshold",self._hyde_threshold)
             if matrix is None:
-                span.set_attributes({"rag.strategy":"mqe","rag.hit_count":0})
+                span.set_attributes({"rag.strategy": "empty_index", "rag.hit_count": 0})
+                record_trace_value(span, "output", {"documents": []})
                 return []
             vectors=self._embed([question] if query == question else [question,query])
             similarity=float(vectors[0] @ summary_vector) if summary_vector is not None else None
@@ -114,22 +119,21 @@ class KnowledgeBase:
                     ranks[int(index)]+=1/(60+rank)
             res=[rows[index] for index in sorted(ranks,key=ranks.get,reverse=True)[:3]]
             span.set_attributes({"rag.candidate_count":len(ranks),"rag.hit_count":len(res)})
+            record_trace_value(span, "output", {"documents": res})
             return res
 
     def _ask(self,role:str,instructions:str,text:str,*,model=None)->str:
         """执行一次检索相关的模型调用并记录用量。"""
-        with observed_span("llm.call",attributes={"role":role}) as span:
-            res=(self._model if model is None else model).invoke([
-                SystemMessage(content=instructions),
-                HumanMessage(content=json.dumps(text,ensure_ascii=False)),
-            ])
-            record_llm_usage(span,role,res)
-            return res.text.strip()
+        model = self._model if model is None else model
+        messages = [
+            SystemMessage(content=instructions),
+            HumanMessage(content=json.dumps(text, ensure_ascii=False)),
+        ]
+        return observe_model_call(role, messages, lambda: model.invoke(messages)).text.strip()
 
     def _embed(self,texts:list[str])->np.ndarray:
-        """批量向量化查询文本并记录输入条数。"""
-        with observed_span("embedding.call",attributes={"role":"rag.query","input_count":len(texts)}):
-            return self._normalize(self._embeddings.embed_documents(texts))
+        """批量向量化查询文本。"""
+        return self._normalize(self._embeddings.embed_documents(texts))
 
     @staticmethod
     def _normalize(vectors)->np.ndarray:

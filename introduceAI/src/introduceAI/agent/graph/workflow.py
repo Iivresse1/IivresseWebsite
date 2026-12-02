@@ -151,7 +151,7 @@ def build_workflow(tools:Iterable[BaseTool],
                 raise RuntimeError("模型未返回回复")
             return message_chunk_to_message(reply_chunk)
 
-        return {"messages": [observe_model_call("simple", reply_to_user)]}
+        return {"messages": [observe_model_call("simple", messages, reply_to_user)]}
 
 
     def dispatch(state: AgentState,runtime:Runtime[AgentContext],*,allow_todo:bool=True) -> AgentState:
