@@ -7,11 +7,11 @@
   <meta name="description" content="livresse | Websites — projects, experiments, games, and notes on making things for the web.">
   <title>livresse | Websites</title>
   <link rel="icon" href="assets/wing.svg?v=solid" type="image/svg+xml" sizes="any">
-  <link rel="stylesheet" href="css/style.css?v=issue18">
+  <link rel="stylesheet" href="css/style.css?v=issue17">
   <script src="js/api.js?v=3" defer></script>
   <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
   <script src="js/swipe-row.js" defer></script>
-  <script src="js/app.js?v=issue13" defer></script>
+  <script src="js/app.js?v=issue17" defer></script>
   <script src="js/todos.js" defer></script>
 </head>
 <body>
@@ -106,12 +106,22 @@
           </div>
           <div class="assistant-messages" data-chat-messages role="log" aria-live="off" aria-label="聊天记录" hidden></div>
           <form class="workspace-composer" data-chat-form>
+            <div class="composer-commands" id="assistant-commands" role="group" aria-label="助手命令" hidden>
+              <button class="composer-command" type="button" data-finance-command>
+                <code>/finance</code>
+                <span>查询股票代码或分析公司财务</span>
+              </button>
+            </div>
+            <div class="composer-command-selection" data-finance-selection hidden>
+              <label for="assistant-message">金融分析</label>
+              <button type="button" data-finance-clear aria-label="退出金融分析">×</button>
+            </div>
             <div class="composer-attachment" data-chat-attachment hidden>
               <img alt="" data-chat-image-preview>
               <span data-chat-image-name></span>
               <button type="button" class="composer-tool" data-chat-image-remove aria-label="移除图片"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8"/></svg></button>
             </div>
-            <textarea aria-label="输入消息" placeholder="有什么想说的吗" rows="1" maxlength="4000"></textarea>
+            <textarea id="assistant-message" aria-label="输入消息" placeholder="有什么想说的吗" aria-controls="assistant-commands" rows="1" maxlength="4000"></textarea>
             <div class="composer-toolbar">
               <input type="file" data-chat-image accept="image/png,image/jpeg,image/webp" hidden>
               <button type="button" class="composer-tool" data-chat-image-add aria-label="上传图片" title="上传图片">

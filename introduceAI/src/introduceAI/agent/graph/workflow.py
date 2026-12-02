@@ -22,7 +22,7 @@ import operator
 
 from agent.core.parallel import Parallel, SubagentResult, SubagentInput, SUBAGENT_WORKERS
 from agent.core.react import LoopResult, React
-from agent.core.supervisor import TODO_LISTS, Supervisor
+from agent.core.supervisor import Dispatch, TODO_LISTS, Supervisor
 from agent.core.tool_registry import ToolRegistry
 from agent.core.verifier import Verifier
 from agent.graph.todo_confirmation import (
@@ -39,10 +39,10 @@ from agent.graph.workflow_telemetry import (
     observe_verification,
 )
 from agent.model_telemetry import observe_model_call
-from agent.prompt.prompt import PRIMARY_PROMPT, RESEARCH_PROMPT
+from agent.prompt.prompt import FINANCE_CHECKLIST, PRIMARY_PROMPT, RESEARCH_PROMPT
 from agent.memory.memory import Memory
 from tools.notepad_tool import create_notepad
-from tools.web_search_tools import web_sources
+from tools.web_search_tools import WEB_SEARCH_TOOL, web_sources
 
 logger=logging.getLogger(__name__)
 
@@ -132,6 +132,9 @@ def build_workflow(tools:Iterable[BaseTool],
 
     def simple(state:AgentState,runtime:Runtime[AgentContext])->AgentState:
         """直接回复，将正文增量交给现有聊天流并保存会话消息。"""
+        if (reply := state.get("reply")) is not None:
+            return {"messages": [finish_reply(reply, runtime)]}
+
         prompt=SystemMessage(content="你是个人网站助手。根据会话直接回答当前问题，并遵循适用的用户协作约定。")
         messages=[prompt,*messages_with_memory(state,runtime)]
         chunks=runtime.context.get("stream_chunks") if runtime.context else None
@@ -160,12 +163,21 @@ def build_workflow(tools:Iterable[BaseTool],
 
         retries = state["retry_count"]
         allow_todo = allow_todo and todo_workflow is not None and not retries
-        result = observe_dispatch(
-            lambda: supervisor.dispatch(
+        current = state["messages"][-1] if state["messages"] else None
+        parts = current.text.split(maxsplit=1) if isinstance(current, HumanMessage) else []
+        finance_command = bool(parts) and parts[0] == "/finance"
+        finance_help = finance_command and len(parts) == 1
+
+        def select_executor() -> Dispatch:
+            if finance_help:
+                return Dispatch(executor="simple", todo_list="general")
+            if finance_command:
+                return Dispatch(executor="finance", todo_list="research")
+            return supervisor.dispatch(
                 messages_with_memory(state, runtime), state["review_feedback"], allow_todo=allow_todo,
-            ),
-            retries,
-        )
+            )
+
+        result = observe_dispatch(select_executor, retries)
         if retries and result.executor not in ("research", "parallel"):
             return {"agent": state["agent"], "todo_list": state["todo_list"]}
         executor = "primary" if result.executor == "todo" and not allow_todo else result.executor
@@ -173,7 +185,11 @@ def build_workflow(tools:Iterable[BaseTool],
             runtime.context["allow_notepad_write"] = (
                 result.executor == "primary" and result.todo_list == "action" and result.allow_notepad_write
             )
-        return {"agent": executor, "todo_list": result.todo_list}
+        todo_list = "finance" if executor == "finance" else result.todo_list
+        update: AgentState = {"agent": executor, "todo_list": todo_list}
+        if finance_help:
+            update["reply"] = AIMessage(content="请在 `/finance` 后输入问题，例如 `/finance 查询腾讯港股代码`。")
+        return update
 
     def choose_agent(state:AgentState)-> str:
 
@@ -240,23 +256,34 @@ def build_workflow(tools:Iterable[BaseTool],
             raise RuntimeError("复核节点缺少执行回复")
 
         action = state["todo_list"] == "action"
+        finance = state["todo_list"] == "finance"
         results = state["tool_results"]
         cleared: AgentState = {"reply": None, "tool_results": [], "review_feedback": "", "parallel_tasks": []}
-        if not action and reply.text.strip():
-            searches = [result for result in results if result.name == "web_search_tool"]
+        if finance:
+            results = [
+                result for result in results
+                if result.name == WEB_SEARCH_TOOL and result.status == "success" and web_sources(result.content)
+            ]
+            if not results:
+                reply = AIMessage(content="暂时缺少可核实的公开资料。可提供公司全称、上市市场或官方公告链接，以便继续查询。")
+                return Verification("exhausted", cleared, reply)
+        elif not action and reply.text.strip():
+            searches = [result for result in results if result.name == WEB_SEARCH_TOOL]
             if searches and all(result.status == "success" for result in searches):
                 return Verification("skip_after_web_search", cleared, reply)
 
         try:
             judge = verifier.verify(
                 messages_with_memory(state, runtime),
-                TODO_LISTS[state["todo_list"]],
+                FINANCE_CHECKLIST if finance else TODO_LISTS[state["todo_list"]],
                 {"reply": reply, "tool_results": results},
             )
         except Exception:
             if action:
                 raise
             logger.warning("查询回复的复核不可用，请查看 agent.verify span")
+            if finance:
+                reply = AIMessage(content="已找到公开资料，但本次未能完成核对。请稍后重试。")
             return Verification("unavailable", cleared, reply)
 
         if judge.approved:
@@ -282,11 +309,16 @@ def build_workflow(tools:Iterable[BaseTool],
             answer += "\n\n" + feedback
         return Verification("exhausted", cleared, AIMessage(content=answer))
 
+    def parallel_checklist(state: AgentState) -> str:
+        if state["todo_list"] == "finance":
+            return "\n".join(FINANCE_CHECKLIST)
+        return state["todo_list"]
+
     def parallel_fanout(state: AgentState, runtime: Runtime[AgentContext]) -> AgentState:
         """调用拆分器获取子任务列表，存入 state 供条件边路由。"""
         tasks = parallel.plan_tasks(
             messages_with_memory(state, runtime),
-            state["todo_list"],
+            parallel_checklist(state),
             state["review_feedback"],
         )
         return {"parallel_tasks": [task.model_dump() for task in tasks], "subagent_results": Overwrite([])}
@@ -313,10 +345,13 @@ def build_workflow(tools:Iterable[BaseTool],
         """为指定 worker 生成子Agent节点函数。"""
         def subagent_node(payload: SubagentInput, runtime:Runtime[AgentContext]) -> dict:
             react = parallel._workers[worker]
+            tasks = [payload["task"]]
+            if payload["todo_list"] == "finance":
+                tasks.extend(FINANCE_CHECKLIST)
             try:
                 result = react.run(
                     (runtime.context or {}).get("model_messages", payload["messages"]),
-                    [payload["task"]],
+                    tasks,
                     stream_chunks=None,
                     activity=None,
                 )
@@ -348,7 +383,7 @@ def build_workflow(tools:Iterable[BaseTool],
         join_result = parallel.join(
             results,
             messages_with_memory(state, runtime),
-            state["todo_list"],
+            parallel_checklist(state),
         )
         return {
             "reply": join_result["reply"],
@@ -420,7 +455,7 @@ def build_workflow(tools:Iterable[BaseTool],
 
     graph.add_edge(START, "start_turn")
     routes = {"primary":"primary", "research":"research", "simple":"simple",
-              "parallel":"parallel_fanout", "todo":"todo"}
+              "parallel":"parallel_fanout", "finance":"parallel_fanout", "todo":"todo"}
     graph.add_conditional_edges("start_turn", choose_agent, routes)
     graph.add_conditional_edges("dispatch", choose_agent, routes)
     graph.add_conditional_edges("todo", route_after_todo, {**routes, "process_memory":"process_memory"})

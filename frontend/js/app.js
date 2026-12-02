@@ -19,6 +19,10 @@ const chatImagePreview = chatForm.querySelector('[data-chat-image-preview]');
 const chatImageName = chatForm.querySelector('[data-chat-image-name]');
 const chatImageRemove = chatForm.querySelector('[data-chat-image-remove]');
 const chatVoice = chatForm.querySelector('[data-chat-voice]');
+const chatCommands = chatForm.querySelector('#assistant-commands');
+const financeCommand = chatForm.querySelector('[data-finance-command]');
+const financeSelection = chatForm.querySelector('[data-finance-selection]');
+const financeClear = chatForm.querySelector('[data-finance-clear]');
 const chatMessages = document.querySelector('[data-chat-messages]');
 const chatEmpty = document.querySelector('[data-chat-empty]');
 const chatStatus = document.querySelector('[data-chat-status]');
@@ -330,7 +334,8 @@ function updateChatControls() {
   updateHelperInput();
   const chatTurn = chatTurns.get(account?.user_id);
   const waiting = chatLoading || chatTurn?.view === chatView || deletingThreads.has(activeThread);
-  chatSubmit.disabled = Boolean(chatTurn || chatConfirmation) || waiting || (!chatInput.value.trim() && !chatImageData);
+  const canSend = chatInput.value.trim() || (financeSelection.hidden && chatImageData);
+  chatSubmit.disabled = Boolean(chatTurn || chatConfirmation) || waiting || !canSend;
   chatImageAdd.disabled = waiting;
   chatImageRemove.disabled = waiting;
   chatVoice.disabled = !chatRecognition || waiting;
@@ -508,6 +513,7 @@ async function loadChatThread(id, remember = true) {
   chatMessages.hidden = true;
   chatEmpty.hidden = false;
   chatInput.value = '';
+  setFinanceSelection(false);
   clearChatImage();
   chatRecognition?.abort();
   helperInput.value = '';
@@ -588,7 +594,10 @@ async function sendChat(input) {
   if (accountReady) await accountReady;
   if (requestedView !== chatView || chatConfirmation || chatTurns.has(account?.user_id) ||
       chatLoading || deletingThreads.has(activeThread)) return;
-  const text = input.value.trim();
+  const draft = input.value.trim();
+  const finance = input === chatInput && !financeSelection.hidden;
+  if (finance && !draft) return;
+  const text = finance ? '/finance ' + draft : draft;
   const image = input === chatInput ? chatImageData : '';
   if (!text && !image) return;
   if (!account) {
@@ -596,7 +605,10 @@ async function sendChat(input) {
     return;
   }
 
-  if (input === chatInput) chatRecognition?.abort();
+  if (input === chatInput) {
+    chatRecognition?.abort();
+    setFinanceSelection(false);
+  }
   input.value = '';
   appendChatMessage('user', text, image);
   await runChatTurn({ message: text, thread_id: activeThread, ...(image && { image }) }, input);
@@ -973,11 +985,60 @@ document.addEventListener('keydown', (event) => {
 });
 chatForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  sendChat(chatInput);
+  if (chatCommands.hidden) sendChat(chatInput);
+  else financeCommand.click();
 });
-chatInput.addEventListener('input', updateChatControls);
+function setFinanceSelection(active) {
+  financeSelection.hidden = !active;
+  chatCommands.hidden = true;
+  chatInput.placeholder = active ? '输入公司名称或股票代码，并说明想查询的问题' : '有什么想说的吗';
+  chatInput.setAttribute('aria-label', active ? '输入金融分析问题' : '输入消息');
+  chatInput.maxLength = active ? 3991 : 4000;
+}
+
+chatInput.addEventListener('input', (event) => {
+  if (!event.isComposing) {
+    const query = chatInput.value.trimStart().toLowerCase();
+    chatCommands.hidden = !financeSelection.hidden || !query || !'/finance'.startsWith(query);
+  }
+  updateChatControls();
+});
+financeCommand.addEventListener('click', () => {
+  chatInput.value = '';
+  setFinanceSelection(true);
+  chatInput.focus();
+  updateChatControls();
+});
+financeClear.addEventListener('click', () => {
+  setFinanceSelection(false);
+  chatInput.focus();
+  updateChatControls();
+});
+chatForm.addEventListener('focusout', (event) => {
+  if (!chatForm.contains(event.relatedTarget)) chatCommands.hidden = true;
+});
+chatCommands.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' && event.key !== 'ArrowUp') return;
+  event.preventDefault();
+  if (event.key === 'Escape') chatCommands.hidden = true;
+  chatInput.focus();
+});
 chatInput.addEventListener('keydown', (event) => {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  if (event.isComposing) return;
+  if (!chatCommands.hidden && !event.shiftKey) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      chatCommands.hidden = true;
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'Enter') {
+      event.preventDefault();
+      if (event.key === 'ArrowDown') financeCommand.focus();
+      else financeCommand.click();
+      return;
+    }
+  }
+  if (event.key !== 'Enter' || event.shiftKey) return;
   event.preventDefault();
   chatForm.requestSubmit();
 });

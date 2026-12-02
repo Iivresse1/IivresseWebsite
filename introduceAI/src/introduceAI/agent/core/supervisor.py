@@ -29,8 +29,8 @@ class Dispatch(BaseModel):
 
     """ 记录本轮：执行者/任务清单 """
 
-    executor: Literal["simple", "primary", "research", "parallel", "todo"] = Field(
-        description="直接回答、通用执行、资料查询、并行拆分或新增个人待办"
+    executor: Literal["simple", "primary", "research", "parallel", "finance", "todo"] = Field(
+        description="直接回答、通用执行、资料查询、并行拆分、公司金融分析或新增个人待办"
     )
     todo_list: Literal["general","research","action"]=Field(description="任务清单")
     allow_notepad_write: bool = Field(
@@ -56,7 +56,7 @@ class Supervisor:
         names=",".join(TODO_LISTS)
         prompt=f"{SUPERVISOR_PROMPT}\n可用任务清单:{names}"
         if not allow_todo:
-            prompt += "\n待办判断已完成，本次只允许 simple、primary、research 或 parallel。"
+            prompt += "\n待办判断已完成，本次只允许 simple、primary、research、parallel 或 finance。"
         if review_feedback:
             prompt += f"\n上次复核发现的缺口：\n{review_feedback}"
 

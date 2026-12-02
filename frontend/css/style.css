@@ -1228,6 +1228,7 @@ body:has(.plan-panel:not([hidden])),
 }
 
 .workspace-composer {
+  position: relative;
   --composer-ink: #20332b;
   --composer-muted: #53675d;
   --composer-surface: #fcfdfa;
@@ -1255,6 +1256,60 @@ body:has(.plan-panel:not([hidden])),
   field-sizing: content;
 }
 .workspace-composer textarea::placeholder { color: var(--composer-muted); }
+
+.composer-commands {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 calc(100% + .4rem);
+  padding: .35rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--composer-surface);
+  box-shadow: 0 6px 20px rgb(15 34 27 / 13%);
+}
+
+.composer-command {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: .45rem .65rem;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--composer-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.composer-command:hover,
+.composer-command:focus-visible { background: var(--composer-control); }
+.composer-command code { font-family: var(--font-code); }
+.composer-command span { color: var(--composer-muted); font-size: .85rem; }
+.composer-command-selection {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: .35rem;
+  padding-inline-start: .55rem;
+  border-radius: 7px;
+  background: var(--composer-control);
+  color: var(--composer-ink);
+  font-size: .8rem;
+}
+.composer-command-selection button {
+  min-width: 1.65rem;
+  min-height: 1.65rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.composer-command-selection button:hover { background: var(--mist); }
 
 .composer-toolbar {
   display: flex;
