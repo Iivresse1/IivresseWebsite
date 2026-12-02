@@ -18,8 +18,10 @@
   --rail-width: clamp(8.375rem, calc(17.5vw - 3.125rem), 14.875rem);
   --page: clamp(20px, 5.5vw, 80px);
   --ease: cubic-bezier(.22, 1, .36, 1);
+  --font-body: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+  --font-code: Consolas, 'Courier New', monospace;
   color-scheme: light;
-  font-family: "Arial Narrow", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--font-body);
   background: var(--paper);
   color: var(--ink);
 }
@@ -696,7 +698,7 @@ img, svg { display: block; max-width: 100%; }
   inset: 0;
   z-index: 40;
   pointer-events: none;
-  font-family: "Arial Narrow", "Microsoft YaHei UI", sans-serif;
+  font-family: var(--font-body);
 }
 
 .helper-orb {
@@ -828,6 +830,7 @@ img, svg { display: block; max-width: 100%; }
   color: var(--muted);
 }
 .chat-markdown a { color: var(--green); text-underline-offset: .15em; }
+.chat-markdown :is(pre, code) { font-family: var(--font-code); }
 .chat-markdown code { padding: .12em .25em; border-radius: 4px; background: #eef3ee; }
 .chat-markdown pre { overflow-x: auto; padding: .8em; border-radius: 8px; background: #eef3ee; }
 .chat-markdown pre code { padding: 0; background: none; }
