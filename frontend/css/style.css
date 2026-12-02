@@ -757,7 +757,6 @@ img, svg { display: block; max-width: 100%; }
   width: max-content;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   pointer-events: auto;
 }
 
@@ -1102,11 +1101,27 @@ body:has(.plan-panel:not([hidden])),
 
 .assistant-threads {
   display: grid;
+  grid-auto-rows: max-content;
   align-content: start;
   gap: .15rem;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: none;
+}
+.helper-messages::-webkit-scrollbar,
+.assistant-threads::-webkit-scrollbar { width: 6px; }
+.helper-messages::-webkit-scrollbar-track,
+.assistant-threads::-webkit-scrollbar-track { background: transparent; }
+.helper-messages::-webkit-scrollbar-thumb,
+.assistant-threads::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--muted);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .helper-messages,
+  .assistant-threads {
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted) transparent;
+  }
 }
 .assistant-thread-row {
   --todo-action-width: 3.25rem;
@@ -1162,7 +1177,6 @@ body:has(.plan-panel:not([hidden])),
   scrollbar-width: none;
   padding: .5rem .25rem 1.5rem;
 }
-.assistant-threads::-webkit-scrollbar,
 .assistant-messages::-webkit-scrollbar { display: none; }
 .assistant-messages .helper-message {
   max-width: min(80%, 40rem);
