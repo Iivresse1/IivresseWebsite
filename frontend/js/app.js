@@ -671,7 +671,7 @@ async function runChatTurn(payload, input) {
     for (const activity of activities) activity.finish();
     if (turn.confirmation) clearConfirmation();
     if (terminal.todo_created === true) loadTodos();
-    appendChatLinks(bodies[0]);
+    for (const body of bodies) appendChatLinks(body);
     if (terminal.type === 'todo_confirmation' && turn.id !== terminal.thread_id) {
       registerThread(terminal.thread_id);
     }
