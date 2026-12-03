@@ -2,13 +2,33 @@ import json
 from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import numpy as np
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from markitdown import MarkItDown
+from pydantic import AnyHttpUrl, BaseModel, Field, model_validator
 
 from agent.observability import observed_span, record_llm_usage
+
+class TranscriptSegment(BaseModel):
+    start_seconds: float = Field(ge=0, allow_inf_nan=False)
+    end_seconds: float = Field(gt=0, allow_inf_nan=False)
+    text: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_segment(self):
+        if self.end_seconds <= self.start_seconds or not self.text.strip():
+            raise ValueError("字幕片段需要正文，且结束时间必须晚于开始时间")
+        return self
+
+
+class VideoTranscript(BaseModel):
+    title: str = Field(min_length=1)
+    url: AnyHttpUrl
+    segments: list[TranscriptSegment] = Field(min_length=1)
+
 
 class KnowledgeBase:
 
@@ -30,24 +50,30 @@ class KnowledgeBase:
         with observed_span("rag.sync") as span:
             files={}
             for path in sorted(self._root.rglob("*")):
-                if (path.suffix.lower() not in {".md",".txt",".html",".pdf",".docx",".pptx",".xlsx"}
+                is_transcript=path.name.lower().endswith(".transcript.json")
+                if ((not is_transcript and path.suffix.lower() not in {".md",".txt",".html",".pdf",".docx",".pptx",".xlsx"})
                     or not path.is_file() or not path.resolve().is_relative_to(self._root)):
                     continue
                 source=path.relative_to(self._root).as_posix()
-                digest=sha256(path.read_bytes()).hexdigest()
+                raw=path.read_bytes()
+                digest=sha256(raw).hexdigest()
                 previous=self._files.get(source)
                 if previous is not None and previous[0] == digest:
                     files[source]=previous
                     continue
                 with observed_span("rag.convert"):
-                    markdown=self._converter.convert_local(str(path)).text_content
-                    if sha256(path.read_bytes()).hexdigest() != digest:
-                        raise RuntimeError("资料在转换期间发生变化")
-                chunks=self._splitter.split_text(markdown)
-                rows=[
-                    {"source":f"{source}#chunk-{index}","content":chunk}
-                    for index,chunk in enumerate(chunks,start=1)
-                ]
+                    if is_transcript:
+                        rows=self._transcript_rows(raw,source)
+                        chunks=[f"{row['title']}\n{row['content']}" for row in rows]
+                    else:
+                        markdown=self._converter.convert_local(str(path)).text_content
+                        if sha256(path.read_bytes()).hexdigest() != digest:
+                            raise RuntimeError("资料在转换期间发生变化")
+                        chunks=self._splitter.split_text(markdown)
+                        rows=[
+                            {"source":f"{source}#chunk-{index}","content":chunk}
+                            for index,chunk in enumerate(chunks,start=1)
+                        ]
                 with observed_span("embedding.call",attributes={"role":"rag.index","input_count":len(chunks)}):
                     vectors=self._embeddings.embed_documents(chunks) if chunks else []
                 files[source]=(digest,rows,vectors)
@@ -78,7 +104,27 @@ class KnowledgeBase:
             self._files=files
             span.set_attributes({"rag.document_count":len(files),"rag.chunk_count":len(rows)})
 
-    def search(self,query:str,question:str,*,model=None)->list[dict[str,str]]:
+    @staticmethod
+    def _transcript_rows(raw:bytes,source:str)->list[dict[str,str|float]]:
+        transcript=VideoTranscript.model_validate_json(raw)
+        url=str(transcript.url)
+        parts=urlsplit(url)
+        params=[(key,value) for key,value in parse_qsl(parts.query,keep_blank_values=True) if key not in {"t","start"}]
+        rows=[]
+        for index,segment in enumerate(transcript.segments,start=1):
+            timestamp=urlencode([*params,("t",int(segment.start_seconds))])
+            rows.append({
+                "source":f"{source}#segment-{index}",
+                "content":segment.text.strip(),
+                "title":transcript.title.strip(),
+                "url":url,
+                "start_seconds":segment.start_seconds,
+                "end_seconds":segment.end_seconds,
+                "playback_url":urlunsplit(parts._replace(query=timestamp,fragment="")),
+            })
+        return rows
+
+    def search(self,query:str,question:str,*,model=None)->list[dict[str,str|float]]:
         """用原始问题决定 HyDE，用工具查询词和扩展查询召回资料。"""
         with observed_span("rag.retrieve",attributes={"rag.source":"project_kb"}) as span:
             rows,matrix,summary_vector=self._snapshot

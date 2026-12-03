@@ -996,6 +996,15 @@ function setFinanceSelection(active) {
   chatInput.maxLength = active ? 3991 : 4000;
 }
 
+for (const button of chatEmpty.querySelectorAll('[data-chat-example]')) {
+  button.addEventListener('click', () => {
+    const prompt = button.querySelector('span').textContent;
+    chatInput.value = prompt;
+    chatInput.focus();
+    chatInput.setSelectionRange(prompt.length, prompt.length);
+    chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 chatInput.addEventListener('input', (event) => {
   if (!event.isComposing) {
     const query = chatInput.value.trimStart().toLowerCase();

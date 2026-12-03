@@ -7,11 +7,11 @@
   <meta name="description" content="livresse | Websites — projects, experiments, games, and notes on making things for the web.">
   <title>livresse | Websites</title>
   <link rel="icon" href="assets/wing.svg?v=solid" type="image/svg+xml" sizes="any">
-  <link rel="stylesheet" href="css/style.css?v=issue17">
+  <link rel="stylesheet" href="css/style.css?v=issue14">
   <script src="js/api.js?v=3" defer></script>
   <script src="assets/markdown-it/markdown-it.umd.min.js" defer></script>
   <script src="js/swipe-row.js" defer></script>
-  <script src="js/app.js?v=issue17" defer></script>
+  <script src="js/app.js?v=issue14" defer></script>
   <script src="js/todos.js" defer></script>
 </head>
 <body>
@@ -102,7 +102,27 @@
         </aside>
         <div class="assistant-conversation">
           <div class="assistant-empty" data-chat-empty>
-            <p>有什么想了解的？</p>
+            <div class="welcome-intro">
+              <h1><span class="welcome-robot" aria-hidden="true"><i></i></span>你好，今天想了解什么？</h1>
+              <p>我是 livresse 的助手。你可以从站内 AI 资料找线索、了解一家公司的财报，或把想做的事记到计划里。</p>
+            </div>
+            <div class="welcome-examples">
+              <button class="welcome-example" type="button" data-chat-example>
+                <strong>知识库</strong>
+                <span>站内有哪些关于 AI Agent 的资料？</span>
+                <small>从 AI 视频字幕里找相关主题，以及值得回看的片段。</small>
+              </button>
+              <button class="welcome-example" type="button" data-chat-example>
+                <strong>公司金融分析</strong>
+                <span>分析微软最近一期财报。</span>
+                <small>了解营收、利润、增长驱动和接下来值得关注的风险。</small>
+              </button>
+              <button class="welcome-example" type="button" data-chat-example>
+                <strong>计划待办</strong>
+                <span>帮我添加一条明天整理笔记的待办。</span>
+                <small>把接下来要做的一件事记进计划。</small>
+              </button>
+            </div>
           </div>
           <div class="assistant-messages" data-chat-messages role="log" aria-live="off" aria-label="聊天记录" hidden></div>
           <form class="workspace-composer" data-chat-form>
