@@ -14,6 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from service.auth.email_verify import normalize_email
 
 
+EXACT_MATCH = 2
+SUBSTRING_MATCH = 1
+NO_MATCH = 0
+
+
 class Credentials(BaseModel):
     model_config = ConfigDict(extra='forbid')
     username: str = Field(min_length=3, max_length=32)
@@ -99,6 +104,52 @@ class Auth:
         """按已统一格式的邮箱判断账号是否存在。"""
         with closing(sqlite3.connect(self.registry)) as db:
             return db.execute('SELECT 1 FROM accounts WHERE email = ?', (email,)).fetchone() is not None
+
+    def search_users(self, query: str, offset: int, limit: int) -> list[dict[str, str]]:
+        """按标准化用户名做 KMP 子串匹配，优先返回完全匹配。"""
+        pattern = query.strip().casefold()
+        if not pattern:
+            return []
+
+        # 一次构建前缀表，供所有用户名匹配复用。
+        prefix = [0] * len(pattern)
+        matched = 0
+        for index in range(1, len(pattern)):
+            while matched and pattern[index] != pattern[matched]:
+                matched = prefix[matched - 1]
+            if pattern[index] == pattern[matched]:
+                matched += 1
+            prefix[index] = matched
+
+        def match_rank(username: str) -> int:
+            username = username.strip().casefold()
+            if username == pattern:
+                return EXACT_MATCH
+            matched = 0
+            for char in username:
+                while matched and char != pattern[matched]:
+                    matched = prefix[matched - 1]
+                if char == pattern[matched]:
+                    matched += 1
+                    if matched == len(pattern):
+                        return SUBSTRING_MATCH
+            return NO_MATCH
+
+        with closing(sqlite3.connect(self.registry)) as db:
+            db.create_function('match_rank', 1, match_rank, deterministic=True)
+            rows = db.execute('''
+                SELECT id, username, match_rank(username) AS rank
+                FROM accounts WHERE rank > ?
+                ORDER BY rank DESC, username, id
+                LIMIT ? OFFSET ?
+            ''', (NO_MATCH, limit, offset))
+            return [{'user_id': user_id, 'username': username} for user_id, username, _ in rows]
+
+    def get_user(self, user_id: str) -> dict[str, str] | None:
+        """按稳定用户 ID 读取公开账号资料。"""
+        with closing(sqlite3.connect(self.registry)) as db:
+            row = db.execute('SELECT username FROM accounts WHERE id = ?', (user_id,)).fetchone()
+        return {'user_id': user_id, 'username': row[0]} if row else None
 
     def reset_password(self, credentials):
         """按唯一注册邮箱更新密码，并在同一事务撤销该账号全部会话。"""
