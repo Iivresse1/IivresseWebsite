@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from service.auth.accounts import Credentials, EmailAddress, PasswordReset, Registration
 
@@ -35,6 +35,28 @@ def session(request: Request):
     auth=request.app.state.auth
     resolved = auth.resolve(request.cookies.get(auth.cookie_name))
     return {'authenticated': True, **resolved} if resolved else {'authenticated': False}
+
+
+@router.get('/users/search', dependencies=[Depends(get_user_id)])
+def search_users(
+    request: Request,
+    q: str,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+):
+    """搜索公开账号资料，多读取一条来判断是否还有下一页。"""
+    users = request.app.state.auth.search_users(q, offset, limit + 1)
+    return {'users': users[:limit], 'offset': offset, 'limit': limit, 'has_more': len(users) > limit}
+
+
+@router.get('/users/{user_id}', dependencies=[Depends(get_user_id)])
+def get_user(request: Request, user_id: str):
+    """供持有有效网站会话的调用方按 ID 查询公开账号资料。"""
+    user = request.app.state.auth.get_user(user_id)
+    if user is None:
+        raise HTTPException(404, '用户不存在')
+    return user
+
 
 @router.post('/register/code')
 def send_registration_code(request: Request, body: EmailAddress):
