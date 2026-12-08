@@ -742,6 +742,9 @@ function applyAccount(session) {
   document.querySelectorAll('.account-link[href="#sign-in"], .account-link[href="#sign-up"]')
     .forEach((link) => { link.hidden = Boolean(account); });
   document.querySelector('[data-auth-logout]').hidden = !account;
+  document.querySelector('[data-messenger-link]').hidden = !account;
+  navTargetScroll = clampNavScroll(navTargetScroll);
+  syncNavEdges();
   document.dispatchEvent(new Event('accountchange'));
 }
 
