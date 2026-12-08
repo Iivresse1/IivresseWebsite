@@ -1198,6 +1198,7 @@ navViewport.addEventListener('click', (event) => {
 
 /* Account dialog */
 const authDialog = document.querySelector('#auth-dialog');
+const sessionChanges = new BroadcastChannel('website:session-changed');
 let accountReady = requestApi('/api/auth/session').then(applyAccount).catch((error) => {
   console.warn(error.message);
 }).finally(() => { accountReady = null; });
@@ -1535,7 +1536,9 @@ if (authDialog) {
     try {
       if (accountReady) await accountReady;
       const path = isSignUp ? '/api/auth/register' : '/api/auth/login';
-      applyAccount(await requestApi(path, { method: 'POST', body }));
+      const session = await requestApi(path, { method: 'POST', body });
+      sessionChanges.postMessage(null);
+      applyAccount(session);
       closeAuthDialog();
     } catch (error) {
       showAuthRequestError(error);
@@ -1547,7 +1550,9 @@ if (authDialog) {
   authLogout.addEventListener('click', async () => {
     authLogout.disabled = true;
     try {
-      applyAccount(await requestApi('/api/auth/logout', { method: 'POST' }));
+      const session = await requestApi('/api/auth/logout', { method: 'POST' });
+      sessionChanges.postMessage(null);
+      applyAccount(session);
       authTriggers[0].focus();
     } catch (error) {
       openAuthDialog('sign-in', authLogout);

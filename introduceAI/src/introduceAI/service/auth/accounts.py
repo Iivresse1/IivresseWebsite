@@ -14,6 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from service.auth.email_verify import normalize_email
 
 
+EXACT_MATCH = 2
+SUBSTRING_MATCH = 1
+NO_MATCH = 0
+
+
 class Credentials(BaseModel):
     model_config = ConfigDict(extra='forbid')
     username: str = Field(min_length=3, max_length=32)
@@ -119,7 +124,7 @@ class Auth:
         def match_rank(username: str) -> int:
             username = username.strip().casefold()
             if username == pattern:
-                return 2
+                return EXACT_MATCH
             matched = 0
             for char in username:
                 while matched and char != pattern[matched]:
@@ -127,17 +132,17 @@ class Auth:
                 if char == pattern[matched]:
                     matched += 1
                     if matched == len(pattern):
-                        return 1
-            return 0
+                        return SUBSTRING_MATCH
+            return NO_MATCH
 
         with closing(sqlite3.connect(self.registry)) as db:
             db.create_function('match_rank', 1, match_rank, deterministic=True)
             rows = db.execute('''
                 SELECT id, username, match_rank(username) AS rank
-                FROM accounts WHERE rank > 0
+                FROM accounts WHERE rank > ?
                 ORDER BY rank DESC, username, id
                 LIMIT ? OFFSET ?
-            ''', (limit, offset))
+            ''', (NO_MATCH, limit, offset))
             return [{'user_id': user_id, 'username': username} for user_id, username, _ in rows]
 
     def get_user(self, user_id: str) -> dict[str, str] | None:
